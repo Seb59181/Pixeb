@@ -113,7 +113,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         sv.addView(col);
-        setContentView(sv);
+        setContentView(sv); Updater.attach(this, col);
 
         askPermissions();
     }
