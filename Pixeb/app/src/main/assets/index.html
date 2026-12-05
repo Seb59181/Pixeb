@@ -133,9 +133,9 @@ const OVERPASS='https://overpass-api.de/api/interpreter';
 // ---------- Carte ----------
 const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([50.68,2.86],13);
 const tilesNuit='https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
-const tilesJour='https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png';
-const tiles=L.tileLayer(cfg.jour?tilesJour:tilesNuit,{maxZoom:19,attribution:'© OpenStreetMap, © CARTO'}).addTo(map);
-const applyTheme=()=>{document.body.classList.toggle('jour',cfg.jour);tiles.setUrl(cfg.jour?tilesJour:tilesNuit)};
+const tilesJour='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const tiles=L.tileLayer(cfg.jour?tilesJour:tilesNuit,{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+document.head.insertAdjacentHTML('beforeend','<style>body:not(.jour) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}</style>');const applyTheme=()=>{document.body.classList.toggle('jour',cfg.jour);tiles.setUrl(cfg.jour?tilesJour:tilesNuit)};
 applyTheme();
 const dot=(c,s=18,txt='')=>L.divIcon({className:'',iconSize:[s,s],iconAnchor:[s/2,s/2],html:`<div style="width:${s}px;height:${s}px;border-radius:50%;background:${c};border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);display:grid;place-items:center;color:#fff;font:700 ${Math.round(s/2)}px Inter">${txt}</div>`});
 const carIcon=h=>L.divIcon({className:'',iconSize:[44,44],iconAnchor:[22,22],html:`<svg width="44" height="44" viewBox="0 0 44 44" style="transform:rotate(${h||0}deg)"><circle cx="22" cy="22" r="20" fill="#3e8bff" opacity=".25"/><path d="M22 6 L33 34 L22 28 L11 34 Z" fill="#3e8bff" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg>`});
