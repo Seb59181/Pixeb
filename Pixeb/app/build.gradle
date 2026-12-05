@@ -14,7 +14,7 @@ android {
         versionName '1.0'
     }
 
-    signingConfigs { pixeb { storeFile file('pixeb.keystore'); storePassword 'pixeb123'; keyAlias 'pixeb'; keyPassword 'pixeb123' } } buildTypes {
+    signingConfigs { pixeb { storeFile file('pixeb.keystore'); storePassword 'pixeb123'; keyAlias 'pixeb'; keyPassword 'pixeb123' } }; buildTypes {
         release {
             minifyEnabled false
             // Signé avec la clé de debug pour pouvoir l'installer directement
