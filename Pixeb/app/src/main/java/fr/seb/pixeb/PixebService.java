@@ -98,7 +98,7 @@ public class PixebService extends Service implements LocationListener {
             InputStream in = sock.getInputStream();
             StringBuilder line = new StringBuilder();
             int c;
-            while ((c = in.read()) != -1 && c != '\n') line.append((char) c);
+            while ((c = in.read()) != -1 && c != '\n') line.append((char) c); int nl = 0; while (nl < 2 && (c = in.read()) != -1) { if (c == 10) nl++; else if (c != 13) nl = 0; }
             String[] parts = line.toString().trim().split(" ");
             String path = parts.length > 1 ? parts[1] : "/";
             int q = path.indexOf('?');
