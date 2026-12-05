@@ -132,7 +132,7 @@ const OVERPASS='https://overpass-api.de/api/interpreter';
 
 // ---------- Carte ----------
 const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([50.68,2.86],13);
-const tilesNuit='https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+const tilesNuit='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const tilesJour='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const tiles=L.tileLayer(cfg.jour?tilesJour:tilesNuit,{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
 document.head.insertAdjacentHTML('beforeend','<style>body:not(.jour) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}</style>');const applyTheme=()=>{document.body.classList.toggle('jour',cfg.jour);tiles.setUrl(cfg.jour?tilesJour:tilesNuit)};
