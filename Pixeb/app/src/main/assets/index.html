@@ -4,353 +4,139 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>Pixeb</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
-/* VOICE: tableau de bord calme, lisible d'un coup d'œil à bord
-   IDEA: l'écran central de la voiture — carte plein écran, instruments flottants
-   PICTURE: la carte elle-même, avec cartouches de vitesse, manœuvre et alertes
-   COLOUR+TYPE: nuit graphite #111417, blanc, rouge Tesla #e82127 pour les alertes, bleu route #3e8bff; Inter
-   LAYOUT: carte plein écran, colonne de commande à gauche, instruments en haut et en bas */
-:root{--bg:#111417;--panel:rgba(22,26,30,.92);--ink:#f2f4f6;--mute:#9aa4ad;--line:#2a3138;--red:#e82127;--blue:#3e8bff;--green:#2fbf71}
-body.jour{--bg:#eef1f4;--panel:rgba(255,255,255,.94);--ink:#101418;--mute:#5d6873;--line:#d5dbe0}
-*{box-sizing:border-box;min-width:0}
-html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--ink);font:18px/1.4 Inter,system-ui,sans-serif}
-button,input{font:inherit;color:inherit}
-button{cursor:pointer;border:0;background:none}
-#map{position:absolute;inset:0;z-index:1}
-.leaflet-control-attribution{font-size:11px}
-.pn{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 8px 30px rgba(0,0,0,.35);backdrop-filter:blur(8px)}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+:root{--bg:#000;--rail:#15181c;--ink:#f2f4f6;--mute:#8a949d;--blue:#3e8bff;--red:#e82127;--green:#2fbf71}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:var(--bg);color:var(--ink);font:18px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+#app{display:flex;height:100%}
+#rail{width:104px;flex:none;background:var(--rail);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:6px}
+#clock{font-size:30px;font-weight:700;letter-spacing:-.5px;margin-bottom:10px}
+.btn{width:80px;height:72px;border-radius:20px;display:flex;align-items:center;justify-content:center;background:transparent;border:0;color:var(--ink);cursor:pointer}
+.btn:active{background:#2a3038}
+.btn svg{width:38px;height:38px;fill:currentColor}
+.btn.call{color:var(--green)}
+.sep{width:56px;height:1px;background:#2a3038;margin:6px 0}
+#grow{flex:1}
+#info{font-size:14px;color:var(--mute);text-align:center;line-height:1.5}
+#dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--red);margin-right:4px;vertical-align:middle}
+#dot.on{background:var(--green)}
+#stage{position:relative;flex:1;background:#000;touch-action:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none}
+#wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px}
+#card{max-width:720px;background:#15181c;border-radius:24px;padding:36px 40px}
+#card h1{font-size:34px;margin-bottom:8px}
+#msg{font-size:22px;color:var(--blue);margin-bottom:22px;min-height:1.3em}
+#card ol{padding-left:26px;color:#c9d0d6;font-size:19px;line-height:1.6}
+.hide{display:none!important}
 </style>
 </head>
 <body>
-
-<style>
-#side{position:absolute;z-index:500;left:16px;top:16px;bottom:16px;width:380px;display:flex;flex-direction:column;gap:12px}
-#search{display:flex;gap:8px;padding:10px}
-#search input{flex:1;height:56px;border-radius:12px;border:1px solid var(--line);background:transparent;padding:0 16px;font-size:20px}
-.big{height:56px;min-width:56px;border-radius:12px;background:var(--blue);color:#fff;font-weight:700;padding:0 16px}
-.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
-#results,#panel{overflow:auto;padding:6px}
-#panel{flex:1}
-.row{display:block;width:100%;text-align:left;padding:14px;border-radius:12px;border-bottom:1px solid var(--line)}
-.row:hover,.row:focus{background:rgba(62,139,255,.12);outline:none}
-.row small{display:block;color:var(--mute);font-size:14px}
-.tabs{display:flex;gap:6px;padding:8px;flex-wrap:wrap}
-.tabs button{flex:1;height:52px;border-radius:12px;font-weight:600;font-size:16px;border:1px solid var(--line)}
-.tabs button.on{background:var(--ink);color:var(--bg)}
-h3{margin:10px 8px 6px;font-size:16px;color:var(--mute);font-weight:600}
-.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:8px}
-.app{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:96px;border-radius:14px;border:1px solid var(--line);text-decoration:none;color:var(--ink);font-weight:600;font-size:15px}
-.app b{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;color:#fff;font-size:18px}
-.rep{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:8px}
-.rep button{height:72px;border-radius:14px;font-weight:700;color:#fff}
-.note{font-size:13px;color:var(--mute);padding:6px 10px}
-.tog{display:flex;align-items:center;justify-content:space-between;padding:12px 10px;border-bottom:1px solid var(--line)}
-.tog input{width:28px;height:28px}
-</style>
-<aside id="side">
-  <form id="search" class="pn" autocomplete="off">
-    <input id="q" placeholder="Où allez-vous ?" aria-label="Destination">
-    <button class="big" aria-label="Rechercher">OK</button>
-  </form>
-  <div id="results" class="pn" hidden></div>
-  <div class="pn" style="display:flex;flex-direction:column;flex:1;overflow:hidden">
-    <nav class="tabs" id="tabs">
-      <button data-t="trajet" class="on">Trajet</button>
-      <button data-t="favoris">Favoris</button>
-      <button data-t="signaler">Signaler</button>
-      <button data-t="apps">Applis</button>
-      <button data-t="reglages">Réglages</button>
-    </nav>
-    <div id="panel"></div>
-  </div>
-</aside>
-
-<style>
-#top{position:absolute;z-index:500;left:412px;right:16px;top:16px;display:flex;gap:12px;align-items:flex-start;pointer-events:none}
-#top>*{pointer-events:auto}
-#man{flex:1;display:none;align-items:center;gap:16px;padding:14px 20px}
-#man .ar{font-size:54px;line-height:1;width:64px;text-align:center}
-#man .d{font-size:34px;font-weight:800}
-#man .s{color:var(--mute);font-size:18px}
-#wx{padding:12px 16px;text-align:right;margin-left:auto}
-#wx b{font-size:28px}
-#alert{position:absolute;z-index:600;left:50%;top:120px;transform:translateX(-50%);background:var(--red);color:#fff;padding:16px 28px;border-radius:16px;font-size:24px;font-weight:800;display:none;box-shadow:0 10px 40px rgba(232,33,39,.5)}
-#alert.go{display:block;animation:pulse 1s infinite}
-@keyframes pulse{50%{transform:translateX(-50%) scale(1.04)}}
-</style>
-<div id="top">
-  <div id="man" class="pn"><div class="ar" id="manA">↑</div><div><div class="d" id="manD">—</div><div class="s" id="manS"></div></div></div>
-  <div id="wx" class="pn"><b id="wxT">–°</b><div class="note" id="wxL" style="padding:0">Météo</div></div>
+<div id="app">
+  <nav id="rail">
+    <div id="clock">--:--</div>
+    <button class="btn" data-k="3" title="Accueil"><svg viewBox="0 0 24 24"><path d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg></button>
+    <button class="btn" data-k="4" title="Retour"><svg viewBox="0 0 24 24"><path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z"/></svg></button>
+    <button class="btn" data-k="84" title="Assistant"><svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.9V21h2v-3.1A7 7 0 0 0 19 11z"/></svg></button>
+    <div class="sep"></div>
+    <button class="btn" data-k="88" title="Précédent"><svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+    <button class="btn" data-k="85" title="Lecture / pause"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+    <button class="btn" data-k="87" title="Suivant"><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6zM16 6h2v12h-2z"/></svg></button>
+    <div class="sep"></div>
+    <button class="btn call" data-k="5" title="Appel"><svg viewBox="0 0 24 24"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg></button>
+    <div id="grow"></div>
+    <button class="btn" id="fs" title="Plein écran"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7zm-2-4h2V7h3V5H5zm12 7h-3v2h5v-5h-2zM14 5v2h3v3h2V5z"/></svg></button>
+    <div id="info"><span id="dot"></span><span id="batt"></span></div>
+  </nav>
+  <main id="stage">
+    <video id="v" autoplay muted playsinline></video>
+    <div id="wait">
+      <div id="card">
+        <h1>Pixeb</h1>
+        <div id="msg">Connexion au téléphone…</div>
+        <ol>
+          <li>Sur le téléphone : Android Auto → mode développeur → menu ⋮ → « Démarrer le serveur de l'unité principale ».</li>
+          <li>Dans l'appli Pixeb, appuie sur « Démarrer ».</li>
+          <li>Sur le téléphone, appuie sur « Continuer » quand Android Auto le demande.</li>
+          <li>Le son passe par le Bluetooth de la Tesla (dans Waze : « Volume Media »).</li>
+        </ol>
+      </div>
+    </div>
+  </main>
 </div>
-<div id="alert"></div>
-
-<style>
-#bot{position:absolute;z-index:500;left:412px;right:16px;bottom:16px;display:flex;gap:12px;align-items:flex-end;pointer-events:none}
-#bot>*{pointer-events:auto}
-#spd{width:130px;height:130px;display:flex;flex-direction:column;align-items:center;justify-content:center}
-#spd b{font-size:52px;font-weight:800;line-height:1}
-#spd span{color:var(--mute);font-size:15px}
-#lim{width:92px;height:92px;border-radius:50%;background:#fff;border:9px solid var(--red);color:#111;display:none;place-items:center;font-size:34px;font-weight:800}
-#lim.over{animation:pulse2 .8s infinite}
-@keyframes pulse2{50%{box-shadow:0 0 0 12px rgba(232,33,39,.35)}}
-#eta{flex:1;display:none;justify-content:space-between;align-items:center;padding:14px 20px;gap:12px;flex-wrap:wrap}
-#eta b{font-size:30px}
-#eta span{color:var(--mute)}
-#ctl{display:flex;flex-direction:column;gap:10px}
-#ctl button{width:64px;height:64px;font-size:26px}
-</style>
-<div id="bot">
-  <div id="spd" class="pn"><b id="spdV">0</b><span>km/h</span><span id="src" style="font-size:12px;margin-top:4px">GPS…</span></div>
-  <div id="lim"></div>
-  <div id="eta" class="pn">
-    <div><b id="etaH">--:--</b><br><span>arrivée</span></div>
-    <div><b id="etaR">–</b><br><span>restant</span></div>
-    <div><b id="etaK">–</b><br><span>km</span></div>
-    <button class="big" style="background:var(--red)" id="stop">Arrêter</button>
-  </div>
-  <div id="ctl">
-    <button class="pn" id="recenter" aria-label="Recentrer">◎</button>
-    <button class="pn" id="zin" aria-label="Zoom avant">+</button>
-    <button class="pn" id="zout" aria-label="Zoom arrière">−</button>
-  </div>
-</div>
-
-<div id="map"></div>
-
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/jmuxer.min.js"></script>
 <script>
-{
-const $=id=>document.getElementById(id);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const store={get(k,d){try{return JSON.parse(localStorage.getItem('tn_'+k))??d}catch{return d}},set(k,v){try{localStorage.setItem('tn_'+k,JSON.stringify(v))}catch{}}};
-const cfg=Object.assign({jour:false,radars:true,bornes:false,limites:true,alertDist:500},store.get('cfg',{}));
-const saveCfg=()=>store.set('cfg',cfg);
-const OVERPASS='https://overpass-api.de/api/interpreter';
+(function(){
+const W=1280,H=720;
+const v=document.getElementById('v'),stage=document.getElementById('stage'),wait=document.getElementById('wait'),
+      msg=document.getElementById('msg'),dot=document.getElementById('dot'),batt=document.getElementById('batt');
+let ws=null,mux=null,connected=false,gotVideo=false;
 
-// ---------- Carte ----------
-const map=L.map('map',{zoomControl:false,attributionControl:true}).setView([50.68,2.86],13);
-const tilesNuit='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const tilesJour='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
-const tiles=L.tileLayer(cfg.jour?tilesJour:tilesNuit,{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
-document.head.insertAdjacentHTML('beforeend','<style>body:not(.jour) .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.9) contrast(.9)}</style>');const applyTheme=()=>{document.body.classList.toggle('jour',cfg.jour);tiles.setUrl(cfg.jour?tilesJour:tilesNuit)};
-applyTheme();
-const dot=(c,s=18,txt='')=>L.divIcon({className:'',iconSize:[s,s],iconAnchor:[s/2,s/2],html:`<div style="width:${s}px;height:${s}px;border-radius:50%;background:${c};border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.5);display:grid;place-items:center;color:#fff;font:700 ${Math.round(s/2)}px Inter">${txt}</div>`});
-const carIcon=h=>L.divIcon({className:'',iconSize:[44,44],iconAnchor:[22,22],html:`<svg width="44" height="44" viewBox="0 0 44 44" style="transform:rotate(${h||0}deg)"><circle cx="22" cy="22" r="20" fill="#3e8bff" opacity=".25"/><path d="M22 6 L33 34 L22 28 L11 34 Z" fill="#3e8bff" stroke="#fff" stroke-width="2.5" stroke-linejoin="round"/></svg>`});
-const me=L.marker([50.68,2.86],{icon:carIcon(0),zIndexOffset:1000}).addTo(map);
-const layRadar=L.layerGroup().addTo(map),layBorne=L.layerGroup().addTo(map),layRep=L.layerGroup().addTo(map);
-let routeLine=null,destMarker=null;
+function clock(){const d=new Date();document.getElementById('clock').textContent=String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}
+clock();setInterval(clock,5000);
 
-// ---------- État ----------
-let pos=null,last=null,follow=true,heading=0,speed=0;
-let route=null,stepIdx=0,radars=[],warned=new Set(),sim=null;
-map.on('dragstart',()=>follow=false);
-$('recenter').onclick=()=>{follow=true;if(pos)map.setView(pos,Math.max(map.getZoom(),16))};
-$('zin').onclick=()=>map.zoomIn();$('zout').onclick=()=>map.zoomOut();
-
-const dist=(a,b)=>{const R=6371e3,r=Math.PI/180,dl=(b[0]-a[0])*r,dn=(b[1]-a[1])*r;const x=Math.sin(dl/2)**2+Math.cos(a[0]*r)*Math.cos(b[0]*r)*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(x))};
-const bearing=(a,b)=>{const r=Math.PI/180,y=Math.sin((b[1]-a[1])*r)*Math.cos(b[0]*r),x=Math.cos(a[0]*r)*Math.sin(b[0]*r)-Math.sin(a[0]*r)*Math.cos(b[0]*r)*Math.cos((b[1]-a[1])*r);return(Math.atan2(y,x)/r+360)%360};
-const fmtD=m=>m>=1000?(m/1000).toFixed(m>=10000?0:1)+' km':Math.round(m/10)*10+' m';
-const fmtT=s=>{const h=Math.floor(s/3600),m=Math.round(s%3600/60);return h?`${h} h ${String(m).padStart(2,'0')}`:`${m} min`};
-
-// ---------- Position ----------
-function onPos(lat,lon,spMs,hd){
-  const p=[lat,lon],now=Date.now();
-  if(last){const d=dist(last.p,p),dt=(now-last.t)/1000;if(spMs==null&&dt>0)spMs=d/dt;if(hd==null&&d>3)hd=bearing(last.p,p)}
-  last={p,t:now};pos=p;
-  if(hd!=null&&!isNaN(hd))heading=hd;
-  speed=Math.max(0,(spMs||0)*3.6);
-  $('spdV').textContent=Math.round(speed);
-  me.setLatLng(p).setIcon(carIcon(heading));
-  if(follow)map.setView(p,map.getZoom()<14?16:map.getZoom(),{animate:true});
-  checkRadars();updateNav();checkLimit();
-}
-// GPS du téléphone (servi par l'appli Pixeb), sinon GPS du navigateur
-let phoneGps=false,lastT=0;
-async function pollPhone(){
-  try{const r=await fetch('/gps',{cache:'no-store'});const g=await r.json();
-    if(!phoneGps){phoneGps=true;$('src').textContent='GPS téléphone'}
-    if(g.lat!=null&&g.t!==lastT&&!sim){lastT=g.t;onPos(g.lat,g.lon,g.speed,g.bearing)}
-  }catch{if(phoneGps){phoneGps=false;$('src').textContent='Téléphone déconnecté'}}
-  setTimeout(pollPhone,1000);
-}
-if(location.protocol==='http:'&&location.port==='8080')pollPhone();
-else if('geolocation' in navigator){
-  $('src').textContent='GPS voiture';
-  navigator.geolocation.watchPosition(g=>{if(!sim)onPos(g.coords.latitude,g.coords.longitude,g.coords.speed,g.coords.heading)},
-    e=>toast('Position indisponible : '+e.message,3000),{enableHighAccuracy:true,maximumAge:1000,timeout:20000});
-}else toast('Ce navigateur ne donne pas la position',3000);
-
-// ---------- Alertes ----------
-let toastT;
-function toast(msg,ms=4000){const a=$('alert');a.textContent=msg;a.classList.add('go');clearTimeout(toastT);toastT=setTimeout(()=>a.classList.remove('go'),ms)}
-let actx;
-function bip(){try{actx=actx||new AudioContext();[0,.25].forEach(t=>{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=880;o.connect(g);g.connect(actx.destination);g.gain.setValueAtTime(.2,actx.currentTime+t);o.start(actx.currentTime+t);o.stop(actx.currentTime+t+.15)})}catch{}}
-
-// ---------- Radars & bornes (OpenStreetMap / Overpass) ----------
-async function overpass(q){const r=await fetch(OVERPASS,{method:'POST',body:'data='+encodeURIComponent(q)});if(!r.ok)throw new Error('Overpass '+r.status);return(await r.json()).elements||[]}
-let lastRadarFetch=null;
-async function loadRadars(force){
-  if(!cfg.radars||!pos)return;
-  if(!force&&lastRadarFetch&&dist(lastRadarFetch,pos)<15000)return;
-  lastRadarFetch=pos;
-  try{
-    const el=await overpass(`[out:json][timeout:20];(node["highway"="speed_camera"](around:30000,${pos[0]},${pos[1]});node["enforcement"="maxspeed"](around:30000,${pos[0]},${pos[1]}););out;`);
-    radars=el.filter(e=>e.lat).map(e=>({id:e.id,p:[e.lat,e.lon],v:e.tags?.maxspeed}));
-    layRadar.clearLayers();radars.forEach(r=>L.marker(r.p,{icon:dot('#e82127',26,'R')}).bindPopup('Radar'+(r.v?' – '+esc(r.v)+' km/h':'')).addTo(layRadar));
-  }catch(e){console.warn(e)}
-}
-function checkRadars(){
-  if(!cfg.radars||!pos)return;loadRadars();
-  for(const r of radars){const d=dist(pos,r.p);if(d<cfg.alertDist&&!warned.has(r.id)){warned.add(r.id);toast(`Radar à ${fmtD(d)}${r.v?' – '+r.v+' km/h':''}`);bip()}if(d>cfg.alertDist*3)warned.delete(r.id)}
-  for(const s of reports()){const d=dist(pos,s.p),k='s'+s.t;if(d<cfg.alertDist&&!warned.has(k)){warned.add(k);toast(`${REP[s.k].n} à ${fmtD(d)}`);bip()}}
-}
-async function loadBornes(){
-  layBorne.clearLayers();if(!cfg.bornes)return;
-  const c=map.getCenter();
-  try{
-    const el=await overpass(`[out:json][timeout:20];node["amenity"="charging_station"](around:15000,${c.lat},${c.lng});out;`);
-    el.forEach(e=>{const t=e.tags||{},sc=/tesla/i.test((t.operator||'')+(t.brand||'')+(t.network||''));
-      L.marker([e.lat,e.lon],{icon:dot(sc?'#e82127':'#2fbf71',24,'⚡')}).bindPopup(`<b>${esc(t.name||t.operator||'Borne')}</b><br>${esc(t.operator||'')}${t.capacity?'<br>'+esc(t.capacity)+' points':''}<br><a href="#" data-go="${e.lat},${e.lon}">Y aller</a>`).addTo(layBorne)});
-    toast(`${el.length} bornes trouvées`,2000);
-  }catch(e){toast('Bornes indisponibles',2000)}
-}
-document.addEventListener('click',e=>{const a=e.target.closest('[data-go]');if(a){e.preventDefault();const[la,lo]=a.dataset.go.split(',').map(Number);go([la,lo],'Borne de recharge')}});
-
-// ---------- Limitation de vitesse (maxspeed OSM) ----------
-let limitAt=0,limit=null;
-async function checkLimit(){
-  const el=$('lim');if(!cfg.limites||!pos){el.style.display='none';return}
-  if(Date.now()-limitAt>8000){limitAt=Date.now();
-    try{const w=await overpass(`[out:json][timeout:10];way(around:25,${pos[0]},${pos[1]})["highway"]["maxspeed"];out tags 1;`);
-      const v=parseInt(w[0]?.tags?.maxspeed);limit=isNaN(v)?null:v}catch{}}
-  if(limit){el.style.display='grid';el.textContent=limit;el.classList.toggle('over',speed>limit+3)}else el.style.display='none';
+function newMux(){
+  try{if(mux)mux.destroy()}catch(e){}
+  gotVideo=false;
+  mux=new JMuxer({node:'v',mode:'video',flushingTime:0,fps:30,debug:false,
+    onError:function(){setTimeout(newMux,200)}});
 }
 
-// ---------- Recherche (Nominatim) ----------
-$('search').onsubmit=async e=>{
-  e.preventDefault();const q=$('q').value.trim();if(!q)return;
-  const box=$('results');box.hidden=false;box.innerHTML='<div class="note">Recherche…</div>';
-  try{
-    const vb=pos?`&viewbox=${pos[1]-1},${pos[0]+1},${pos[1]+1},${pos[0]-1}`:'';
-    const r=await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=8&accept-language=fr&countrycodes=fr,be,lu,de,nl,ch,es,it${vb}&q=${encodeURIComponent(q)}`);
-    const d=await r.json();
-    box.innerHTML=d.length?d.map((x,i)=>`<button class="row" data-i="${i}">${esc(x.name||x.display_name.split(',')[0])}<small>${esc(x.display_name)}</small></button>`).join(''):'<div class="note">Aucun résultat</div>';
-    box.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const x=d[b.dataset.i];box.hidden=true;go([+x.lat,+x.lon],x.name||x.display_name.split(',')[0])});
-  }catch{box.innerHTML='<div class="note">Recherche indisponible</div>'}
-};
+// Garde la vidéo au plus près du direct
+setInterval(function(){
+  if(!v.buffered||!v.buffered.length)return;
+  const end=v.buffered.end(v.buffered.length-1);
+  if(end-v.currentTime>0.35)v.currentTime=end-0.05;
+  if(v.paused)v.play().catch(function(){});
+},500);
 
-// ---------- Itinéraire (OSRM) ----------
-const ARROW={left:'↰','sharp left':'↰','slight left':'↖',right:'↱','sharp right':'↱','slight right':'↗',straight:'↑',uturn:'↶'};
-function instr(s){
-  const m=s.maneuver,mod=m.modifier||'straight',rue=s.name?` sur ${s.name}`:'';
-  const dir={left:'à gauche','sharp left':'franchement à gauche','slight left':'légèrement à gauche',right:'à droite','sharp right':'franchement à droite','slight right':'légèrement à droite',straight:'tout droit',uturn:'demi-tour'}[mod]||'';
-  switch(m.type){
-    case'depart':return`Partez${rue}`;
-    case'arrive':return'Vous êtes arrivé';
-    case'roundabout':case'rotary':return`Au rond-point, prenez la ${m.exit||1}${m.exit===1?'re':'e'} sortie${rue}`;
-    case'merge':return`Insérez-vous${rue}`;
-    case'on ramp':return`Prenez la bretelle ${dir}${rue}`;
-    case'off ramp':return`Prenez la sortie ${dir}${rue}`;
-    case'fork':return`À l'embranchement, restez ${dir}${rue}`;
-    case'continue':case'new name':return`Continuez${rue}`;
-    default:return mod==='uturn'?'Faites demi-tour':`Tournez ${dir}${rue}`;
-  }
-}
-async function go(dest,name){
-  if(!pos){toast('Position inconnue',2500);return}
-  if(destMarker)map.removeLayer(destMarker);
-  destMarker=L.marker(dest,{icon:dot('#e82127',22)}).addTo(map);
-  try{
-    const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${pos[1]},${pos[0]};${dest[1]},${dest[0]}?overview=full&geometries=geojson&steps=true`);
-    const d=await r.json();if(!d.routes?.length)throw 0;
-    const rt=d.routes[0];
-    route={name,dest,dur:rt.duration,len:rt.distance,steps:rt.legs[0].steps,coords:rt.geometry.coordinates.map(c=>[c[1],c[0]])};
-    stepIdx=1;
-    if(routeLine)map.removeLayer(routeLine);
-    routeLine=L.polyline(route.coords,{color:'#3e8bff',weight:9,opacity:.9}).addTo(map);
-    map.fitBounds(routeLine.getBounds(),{paddingTopLeft:[420,120],paddingBottomRight:[40,180]});
-    follow=false;setTimeout(()=>follow=true,4000);
-    const rec=store.get('recents',[]).filter(x=>x.name!==name);rec.unshift({name,p:dest});store.set('recents',rec.slice(0,8));
-    $('man').style.display='flex';$('eta').style.display='flex';
-    show('trajet');updateNav();
-  }catch{toast('Itinéraire impossible',2500)}
-}
-function stopNav(){route=null;sim&&clearInterval(sim);sim=null;if(routeLine)map.removeLayer(routeLine);if(destMarker)map.removeLayer(destMarker);routeLine=destMarker=null;$('man').style.display='none';$('eta').style.display='none';show('trajet')}
-$('stop').onclick=stopNav;
-function updateNav(){
-  if(!route||!pos)return;
-  while(stepIdx<route.steps.length-1&&dist(pos,[route.steps[stepIdx].maneuver.location[1],route.steps[stepIdx].maneuver.location[0]])<25)stepIdx++;
-  const s=route.steps[stepIdx],loc=[s.maneuver.location[1],s.maneuver.location[0]];
-  const dNext=dist(pos,loc);
-  $('manA').textContent=s.maneuver.type==='arrive'?'⚑':(s.maneuver.type.includes('round')||s.maneuver.type==='rotary')?'⟳':ARROW[s.maneuver.modifier]||'↑';
-  $('manD').textContent=fmtD(dNext);$('manS').textContent=instr(s);
-  let rem=dNext;for(let i=stepIdx;i<route.steps.length;i++)rem+=route.steps[i].distance;
-  const remT=route.dur*(rem/route.len);
-  $('etaR').textContent=fmtT(remT);$('etaK').textContent=(rem/1000).toFixed(1);
-  const a=new Date(Date.now()+remT*1000);$('etaH').textContent=a.toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'});
-  if(dist(pos,route.dest)<40){toast('Vous êtes arrivé',3000);stopNav()}
-  // hors itinéraire → recalcul
-  let near=Infinity;for(let i=0;i<route.coords.length;i+=3)near=Math.min(near,dist(pos,route.coords[i]));
-  if(near>120&&!sim&&!updateNav.busy){updateNav.busy=true;toast('Recalcul…',1500);go(route.dest,route.name).finally(()=>updateNav.busy=false)}
-}
-function simulate(){
-  if(!route)return;let i=0;const c=route.coords;sim&&clearInterval(sim);follow=true;
-  sim=setInterval(()=>{if(!route||i>=c.length-1){clearInterval(sim);sim=null;return}
-    const a=c[i],b=c[i+1];onPos(b[0],b[1],dist(a,b),bearing(a,b));i++},1000);
-}
+function show(){wait.classList.toggle('hide',connected&&gotVideo)}
 
-// ---------- Météo (Open-Meteo) ----------
-const WMO={0:'Ciel clair',1:'Peu nuageux',2:'Nuageux',3:'Couvert',45:'Brouillard',48:'Brouillard givrant',51:'Bruine',53:'Bruine',55:'Bruine',61:'Pluie faible',63:'Pluie',65:'Forte pluie',71:'Neige faible',73:'Neige',75:'Forte neige',80:'Averses',81:'Averses',82:'Fortes averses',95:'Orage',96:'Orage grêle',99:'Orage grêle'};
-async function meteo(){if(!pos)return;try{const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${pos[0]}&longitude=${pos[1]}&current=temperature_2m,weather_code,wind_speed_10m`);const c=(await r.json()).current;$('wxT').textContent=Math.round(c.temperature_2m)+'°';$('wxL').textContent=(WMO[c.weather_code]||'')+' · vent '+Math.round(c.wind_speed_10m)+' km/h'}catch{}}
-setTimeout(meteo,4000);setInterval(meteo,15*60000);
-
-// ---------- Signalements (gardés dans ce navigateur, 2 h) ----------
-const REP={police:{n:'Contrôle police',c:'#3e8bff',i:'P'},accident:{n:'Accident',c:'#e82127',i:'!'},danger:{n:'Danger',c:'#f39c12',i:'⚠'},bouchon:{n:'Bouchon',c:'#8e44ad',i:'≡'},travaux:{n:'Travaux',c:'#d35400',i:'T'},radar:{n:'Radar mobile',c:'#c0392b',i:'R'}};
-const reports=()=>store.get('reports',[]).filter(r=>Date.now()-r.t<2*3600e3);
-function drawReports(){layRep.clearLayers();reports().forEach(r=>L.marker(r.p,{icon:dot(REP[r.k].c,26,REP[r.k].i)}).bindPopup(`${REP[r.k].n}<br><small>${new Date(r.t).toLocaleTimeString('fr-FR',{hour:'2-digit',minute:'2-digit'})}</small>`).addTo(layRep))}
-drawReports();
-
-// ---------- Panneaux ----------
-const APPS=[['YouTube','https://m.youtube.com','#ff0000','▶'],['Spotify','https://open.spotify.com','#1db954','♪'],['Deezer','https://www.deezer.com','#a238ff','♫'],['Netflix','https://www.netflix.com','#e50914','N'],['Twitch','https://www.twitch.tv','#9146ff','T'],['Radio France','https://www.radiofrance.fr','#1e3a8a','R'],['Waze carte','https://www.waze.com/fr/live-map','#33ccff','W'],['Google Maps','https://www.google.com/maps','#34a853','G'],['Chargemap','https://fr.chargemap.com/map','#00b26a','⚡'],['Météo','https://www.meteofrance.com','#0b6bcb','☁'],['Home Assistant','http://homeassistant.local:8123','#18bcf2','⌂'],['Bison Futé','https://www.bison-fute.gouv.fr','#f39c12','B']];
-function show(t){
-  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));
-  const P=$('panel');
-  if(t==='trajet'){
-    if(route){P.innerHTML=`<h3>Vers ${esc(route.name)} · ${fmtD(route.len)} · ${fmtT(route.dur)}</h3>
-      <div style="display:flex;gap:8px;padding:8px"><button class="big ghost" id="simB" style="flex:1">Simuler le trajet</button></div>`+
-      route.steps.map((s,i)=>`<div class="row" style="${i<stepIdx?'opacity:.4':''}">${esc(instr(s))}<small>${fmtD(s.distance)}</small></div>`).join('');
-      $('simB').onclick=simulate}
-    else{const rec=store.get('recents',[]);P.innerHTML='<h3>Récents</h3>'+(rec.length?rec.map((x,i)=>`<button class="row" data-r="${i}">${esc(x.name)}</button>`).join(''):'<div class="note">Cherchez une destination en haut. Les derniers trajets apparaîtront ici.</div>');
-      P.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{const x=rec[b.dataset.r];go(x.p,x.name)})}
-  }
-  if(t==='favoris'){const f=store.get('favs',[]);
-    P.innerHTML='<h3>Favoris</h3>'+(f.length?f.map((x,i)=>`<div style="display:flex"><button class="row" data-f="${i}" style="flex:1">${esc(x.name)}</button><button class="big ghost" data-del="${i}" aria-label="Supprimer">✕</button></div>`).join(''):'<div class="note">Aucun favori.</div>')+
-      `<div style="display:flex;gap:8px;padding:8px"><input id="fn" placeholder="Nom (ex. Maison)" style="flex:1;height:56px;border-radius:12px;border:1px solid var(--line);background:transparent;padding:0 12px"><button class="big" id="fadd">Ajouter ici</button></div><div class="note">Enregistre la position actuelle, ou la destination si un trajet est en cours.</div>`;
-    P.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{const x=f[b.dataset.f];go(x.p,x.name)});
-    P.querySelectorAll('[data-del]').forEach(b=>b.onclick=()=>{f.splice(b.dataset.del,1);store.set('favs',f);show('favoris')});
-    $('fadd').onclick=()=>{const p=route?route.dest:pos;if(!p)return toast('Position inconnue',2000);f.push({name:$('fn').value.trim()||'Favori',p});store.set('favs',f);show('favoris')}}
-  if(t==='signaler'){P.innerHTML='<h3>Signaler à ma position</h3><div class="rep">'+Object.entries(REP).map(([k,r])=>`<button data-k="${k}" style="background:${r.c}">${r.n}</button>`).join('')+'</div><div class="note">Les signalements restent 2 h et sont gardés dans ce navigateur uniquement : ils ne sont pas partagés avec d\'autres conducteurs.</div>';
-    P.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{if(!pos)return toast('Position inconnue',2000);const a=store.get('reports',[]).filter(r=>Date.now()-r.t<2*3600e3);a.push({k:b.dataset.k,p:pos,t:Date.now()});store.set('reports',a);drawReports();toast(REP[b.dataset.k].n+' signalé',1500)})}
-  if(t==='apps'){P.innerHTML='<h3>Applis web</h3><div class="grid">'+APPS.map(a=>`<a class="app" href="${a[1]}"><b style="background:${a[2]}">${a[3]}</b>${a[0]}</a>`).join('')+'</div><div class="note">S\'ouvrent dans le navigateur de la voiture. Vidéo : à l\'arrêt selon les règles Tesla.</div>'}
-  if(t==='reglages'){
-    const T=(k,l)=>`<label class="tog">${l}<input type="checkbox" data-c="${k}" ${cfg[k]?'checked':''}></label>`;
-    P.innerHTML='<h3>Affichage et alertes</h3>'+T('jour','Thème jour')+T('radars','Radars fixes (OpenStreetMap)')+T('limites','Limitation de vitesse')+T('bornes','Bornes de recharge autour de la carte')+
-      `<label class="tog">Distance d'alerte<select id="ad" style="height:48px;border-radius:10px;background:transparent;border:1px solid var(--line);padding:0 8px">${[300,500,800,1000].map(v=>`<option ${v==cfg.alertDist?'selected':''} value="${v}">${v} m</option>`).join('')}</select></label>`+
-      '<div class="note">Sources : OpenStreetMap (carte, radars, limitations, bornes), OSRM (itinéraires), Nominatim (recherche), Open-Meteo (météo). Les radars OSM sont communautaires et peuvent être incomplets. En France, signaler l\'emplacement précis des radars n\'est pas autorisé dans tous les cas : vérifie la règle avant d\'activer cette option.</div>';
-    P.querySelectorAll('[data-c]').forEach(c=>c.onchange=()=>{cfg[c.dataset.c]=c.checked;saveCfg();
-      if(c.dataset.c==='jour')applyTheme();if(c.dataset.c==='bornes')loadBornes();
-      if(c.dataset.c==='radars'){if(cfg.radars)loadRadars(true);else layRadar.clearLayers()}
-      if(c.dataset.c==='limites')checkLimit()});
-    $('ad').onchange=e=>{cfg.alertDist=+e.target.value;saveCfg()}}
+function connect(){
+  ws=new WebSocket('ws://'+location.host+'/ws');
+  ws.binaryType='arraybuffer';
+  ws.onopen=function(){newMux()};
+  ws.onmessage=function(e){
+    if(typeof e.data==='string'){
+      try{const s=JSON.parse(e.data);
+        const was=connected;connected=!!s.c;
+        msg.textContent=s.s||'';dot.classList.toggle('on',connected);
+        batt.textContent=s.b>=0?s.b+' %':'';
+        if(!connected&&was)newMux();
+        show();
+      }catch(x){}
+      return;
+    }
+    if(mux){mux.feed({video:new Uint8Array(e.data)});if(!gotVideo){gotVideo=true;show()}}
+  };
+  ws.onclose=function(){connected=false;dot.classList.remove('on');msg.textContent='Téléphone injoignable… (Pixeb démarré ? Wi-Fi du téléphone ?)';show();setTimeout(connect,1500)};
+  ws.onerror=function(){try{ws.close()}catch(x){}};
 }
-document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>show(b.dataset.t));
-map.on('moveend',()=>{if(cfg.bornes&&!follow)loadBornes()});
-map.on('contextmenu',e=>go([e.latlng.lat,e.latlng.lng],'Point sur la carte'));
-show('trajet');
+function cmd(s){if(ws&&ws.readyState===1)ws.send(s)}
+
+// Touchers sur la vidéo → Android Auto (coordonnées 1280×720)
+function map(ev){
+  const r=stage.getBoundingClientRect();
+  const sc=Math.min(r.width/W,r.height/H),vw=W*sc,vh=H*sc,ox=(r.width-vw)/2,oy=(r.height-vh)/2;
+  const x=Math.round((ev.clientX-r.left-ox)/sc),y=Math.round((ev.clientY-r.top-oy)/sc);
+  return [Math.max(0,Math.min(W-1,x)),Math.max(0,Math.min(H-1,y))];
 }
+let down=false,lastMove=0;
+stage.addEventListener('pointerdown',function(e){if(!connected)return;down=true;try{stage.setPointerCapture(e.pointerId)}catch(x){}const p=map(e);cmd('t,0,'+p[0]+','+p[1]);e.preventDefault()});
+stage.addEventListener('pointermove',function(e){if(!down)return;const n=performance.now();if(n-lastMove<25)return;lastMove=n;const p=map(e);cmd('t,2,'+p[0]+','+p[1])});
+function up(e){if(!down)return;down=false;const p=map(e);cmd('t,1,'+p[0]+','+p[1])}
+stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
+
+// Raccourcis
+document.querySelectorAll('[data-k]').forEach(function(b){b.addEventListener('click',function(){cmd('k,'+b.dataset.k)})});
+document.getElementById('fs').addEventListener('click',function(){
+  const d=document;if(d.fullscreenElement)d.exitFullscreen();else d.documentElement.requestFullscreen().catch(function(){});
+});
+
+function start(){connect()}
+if(window.JMuxer)start();
+else{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js';s.onload=start;
+  s.onerror=function(){msg.textContent='Lecteur vidéo introuvable.'};document.head.appendChild(s)}
+})();
 </script>
 </body>
 </html>
