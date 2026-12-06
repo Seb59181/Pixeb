@@ -132,7 +132,7 @@ final class AaLink implements Runnable {
 
         // 1. Version
         step("demande de version");
-        send(CH_CTRL, true, 1, new byte[]{0, 1, 0, 1}, false);
+        send(CH_CTRL, true, 1, new byte[]{0, 1, 0, 7}, false);
         Msg v = read();
         log("réponse version : type " + v.type + " [" + hex(v.data, 16) + "]");
         if (v.type != 2) throw new IllegalStateException("version inattendue " + v.type);
