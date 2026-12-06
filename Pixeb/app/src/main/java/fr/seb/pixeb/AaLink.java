@@ -42,7 +42,8 @@ final class AaLink implements Runnable {
     /** Numérotation classique des canaux (comme TaaDa) : tactile 1, capteurs 2, vidéo 3. */
     private static final int CH_CTRL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3;
     /** Audio : seuls les sons système passent par Pixeb (le reste reste en Bluetooth). */
-    private static final int CH_MEDIA = 4, CH_SPEECH = 5, CH_SYSAUDIO = 6;
+    private static final int CH_MIC = 4, CH_SYSAUDIO = 6, CH_PLAYBACK = 9;
+    private static final int CH_MEDIA = 104, CH_SPEECH = 105; // non déclarés (son en Bluetooth)
     private final java.util.Map<Integer, Integer> audioSessions = new java.util.HashMap<>();
     private final java.util.Map<Integer, android.media.AudioTrack> tracks = new java.util.HashMap<>();
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
@@ -259,6 +260,11 @@ final class AaLink implements Runnable {
                 default:
                     break;
             }
+        } else if (m.ch == CH_MIC) {
+            if (m.type == 0x8000) send(CH_MIC, false, 0x8003, new byte[]{8, 2, 0x10, 1, 0x18, 0}, true);
+            else if (m.type == 0x8005) send(CH_MIC, false, 0x8006, new byte[]{8, 0, 0x10, 0}, true);
+        } else if (m.ch == CH_PLAYBACK) {
+            // état de lecture envoyé par le téléphone : rien à répondre
         } else if (m.ch == CH_INPUT) {
             if (m.type == 0x8002) send(CH_INPUT, false, 0x8003, new byte[]{8, 0}, true);
         } else if (m.ch == CH_SENSOR) {
@@ -314,36 +320,23 @@ final class AaLink implements Runnable {
         send(CH_VIDEO, false, 0x8004, p.bytes(), true);
     }
 
+    /**
+     * Description de l'écran : copie exacte de ce qu'annonce TaaDa (capturée avec le mode diagnostic).
+     * Tactile canal 1, capteurs canal 2, vidéo canal 3 (1280×720, 30 i/s, marge 206, 120 dpi),
+     * micro canal 4, sons système canal 6, lecture média canal 9, identité « Desktop Head Unit ».
+     */
+    private static final String SDP_HEX =
+            "0a1f0801221b0a0f010203040506131415161754555758120808800a10d00518010a14080212100a" +
+            "02080d0a02080a0a0208010a0208070a1508031a110803220b0802100218ce012000287838000a11" +
+            "08061a0d080110021a0708807d101018010a0f08042a0b0801120708807d101018010a0408094a00" +
+            "30008a01500a06476f6f676c6512194465736b746f70204865616420556e6974202d206464386230" +
+            "2a06476f6f676c6532194465736b746f70204865616420556e6974202d2064643862303a03485552" +
+            "4203312e31";
+
     private byte[] discovery() {
-        Pb sensors = new Pb().msg(1, new Pb().varint(1, 13)).msg(1, new Pb().varint(1, 10));
-        Pb chSensor = new Pb().varint(1, CH_SENSOR).msg(2, sensors);
-
-        // 1280×720, 30 i/s (valeur 2), marges 0, densité 160
-        Pb vcfg = new Pb().varint(1, 2).varint(2, 2).varint(3, 0).varint(4, 0).varint(5, 160)
-                .varint(8, 10000).varint(10, 3);
-        Pb av = new Pb().varint(1, 3).msg(4, vcfg).bool(5, true);
-        Pb chVideo = new Pb().varint(1, CH_VIDEO).msg(3, av);
-
-        Pb input = new Pb();
-        for (int k : KEYS) input.varint(1, k);
-        input.msg(2, new Pb().varint(1, W).varint(2, H));
-        Pb chInput = new Pb().varint(1, CH_INPUT).msg(4, input);
-
-        // Sorties audio PCM : voix 16 kHz mono, système 16 kHz mono, musique 48 kHz stéréo
-        Pb chSpeech = new Pb().varint(1, CH_SPEECH).msg(3, new Pb().varint(1, 1).varint(2, 1)
-                .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
-        Pb chSys = new Pb().varint(1, CH_SYSAUDIO).msg(3, new Pb().varint(1, 1).varint(2, 2)
-                .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
-        Pb chMedia = new Pb().varint(1, CH_MEDIA).msg(3, new Pb().varint(1, 1).varint(2, 3)
-                .msg(3, new Pb().varint(1, 48000).varint(2, 16).varint(3, 2)));
-
-        Pb info = new Pb().str(1, "Tesla").str(2, "Model Y").str(3, "2026").str(4, "PIXEB0001")
-                .str(5, "Pixeb").str(6, "Pixeb").str(7, "1").str(8, "1.0").varint(9, 1);
-
-        return new Pb().msg(1, chInput).msg(1, chSensor).msg(1, chVideo).msg(1, chSys)
-                .str(2, "Tesla").str(3, "Model Y").str(4, "2026").str(5, "PIXEB0001")
-                .varint(6, 0).str(7, "Pixeb").str(8, "Pixeb").str(9, "1").str(10, "1.0")
-                .bool(11, false).bool(12, false).str(14, "Pixeb").msg(17, info).bytes();
+        byte[] b = new byte[SDP_HEX.length() / 2];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(SDP_HEX.substring(2 * i, 2 * i + 2), 16);
+        return b;
     }
 
     // ------------------------------------------------------------ commandes
