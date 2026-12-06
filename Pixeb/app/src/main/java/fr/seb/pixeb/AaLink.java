@@ -39,7 +39,7 @@ final class AaLink implements Runnable {
     }
 
     static final int W = 1280, H = 720;
-    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3, CH_SYSAUDIO = 4;
+    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3, CH_SYSAUDIO = 5;
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
     private static final int[] KEYS = {3, 4, 5, 6, 84, 85, 87, 88, 126, 127, 19, 20, 21, 22, 23};
 
@@ -179,7 +179,7 @@ final class AaLink implements Runnable {
                 case 18: { // focus audio : le son reste sur le téléphone → Bluetooth Tesla
                     int req = (int) field(d, 1);
                     int state = req == 4 ? 3 : (req == 1 ? 1 : 2);
-                    send(CH_CTRL, true, 19, new byte[]{8, (byte) state}, true);
+                    send(CH_CTRL, true, 19, new byte[]{8, (byte) state, 0x10, 0}, true);
                     break;
                 }
                 default:
@@ -255,7 +255,8 @@ final class AaLink implements Runnable {
         Pb chSensor = new Pb().varint(1, CH_SENSOR).msg(2, sensors);
 
         // 1280×720, 30 i/s (valeur 2), marges 0, densité 160
-        Pb vcfg = new Pb().varint(1, 2).varint(2, 2).varint(3, 0).varint(4, 0).varint(5, 160);
+        Pb vcfg = new Pb().varint(1, 2).varint(2, 2).varint(3, 0).varint(4, 0).varint(5, 160)
+                .varint(8, 10000).varint(10, 3);
         Pb av = new Pb().varint(1, 3).msg(4, vcfg).bool(5, true);
         Pb chVideo = new Pb().varint(1, CH_VIDEO).msg(3, av);
 
