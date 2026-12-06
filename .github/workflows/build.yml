@@ -20,6 +20,12 @@ jobs:
         env:
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
         run: echo "$KEYSTORE_B64" | base64 -d > app/pixeb.keystore
+      - name: Certificat Android Auto et lecteur video
+        run: |
+          python3 getcert.py /tmp/hu_cert.pem /tmp/hu_key.pem
+          openssl x509 -in /tmp/hu_cert.pem -outform DER -out app/src/main/assets/hu_cert.der
+          openssl pkcs8 -topk8 -nocrypt -in /tmp/hu_key.pem -outform DER -out app/src/main/assets/hu_key.der
+          curl -fsSL https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js -o app/src/main/assets/jmuxer.min.js
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
