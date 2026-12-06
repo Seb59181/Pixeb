@@ -39,7 +39,11 @@ final class AaLink implements Runnable {
     }
 
     static final int W = 1280, H = 720;
-    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3, CH_SYSAUDIO = 5;
+    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3;
+    /** Sorties audio : voix (GPS/assistant), sons système, musique. */
+    private static final int CH_SPEECH = 4, CH_SYSAUDIO = 5, CH_MEDIA = 6;
+    private final java.util.Map<Integer, Integer> audioSessions = new java.util.HashMap<>();
+    private final java.util.Map<Integer, android.media.AudioTrack> tracks = new java.util.HashMap<>();
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
     private static final int[] KEYS = {3, 4, 5, 6, 84, 85, 87, 88, 126, 127, 19, 20, 21, 22, 23};
 
@@ -173,7 +177,7 @@ final class AaLink implements Runnable {
 
     private void handle(Msg m) throws Exception {
         byte[] d = m.data;
-        if (!((m.ch == CH_VIDEO || m.ch == CH_SYSAUDIO) && m.type < 2) && !(m.ch == CH_CTRL && m.type == 12))
+        if (!((m.ch == CH_VIDEO || m.ch == CH_SPEECH || m.ch == CH_SYSAUDIO || m.ch == CH_MEDIA) && m.type < 2) && !(m.ch == CH_CTRL && m.type == 12))
             step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
         boolean control = m.ch == CH_CTRL || (m.flags & 4) != 0;
         if (control) {
@@ -232,18 +236,25 @@ final class AaLink implements Runnable {
                 default:
                     break;
             }
-        } else if (m.ch == CH_SYSAUDIO) {
+        } else if (m.ch == CH_SPEECH || m.ch == CH_SYSAUDIO || m.ch == CH_MEDIA) {
             switch (m.type) {
-                case 0x8000:
-                    send(CH_SYSAUDIO, false, 0x8003, new byte[]{8, 2, 0x10, 1, 0x18, 0}, true);
+                case 0x8000: // configuration
+                    send(m.ch, false, 0x8003, new byte[]{8, 2, 0x10, 1, 0x18, 0}, true);
                     break;
-                case 0x8001:
-                    audioSession = (int) field(d, 1);
+                case 0x8001: // démarrage
+                    audioSessions.put(m.ch, (int) field(d, 1));
+                    break;
+                case 0x8002: // arrêt
+                    stopTrack(m.ch);
                     break;
                 case 0x0000:
-                case 0x0001:
-                    send(CH_SYSAUDIO, false, 0x8004, new Pb().varint(1, audioSession).varint(2, 1).bytes(), true);
+                case 0x0001: {
+                    int off = m.type == 0 ? 8 : 0;
+                    play(m.ch, d, off);
+                    Integer sess = audioSessions.get(m.ch);
+                    send(m.ch, false, 0x8004, new Pb().varint(1, sess == null ? 0 : sess).varint(2, 1).bytes(), true);
                     break;
+                }
                 default:
                     break;
             }
@@ -260,6 +271,41 @@ final class AaLink implements Runnable {
                 send(CH_SENSOR, false, 0x8003, new byte[]{0x52, 2, 8, (byte) (night ? 1 : 0)}, true);
             }
         }
+    }
+
+    /** Joue le son reçu sur le téléphone (qui le renvoie au Bluetooth de la Tesla). */
+    private void play(int ch, byte[] d, int off) {
+        if (d.length <= off) return;
+        try {
+            android.media.AudioTrack t = tracks.get(ch);
+            if (t == null) {
+                boolean media = ch == CH_MEDIA;
+                int rate = media ? 48000 : 16000;
+                int chans = media ? android.media.AudioFormat.CHANNEL_OUT_STEREO : android.media.AudioFormat.CHANNEL_OUT_MONO;
+                int usage = media ? android.media.AudioAttributes.USAGE_MEDIA
+                        : (ch == CH_SPEECH ? android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE
+                        : android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION);
+                int min = android.media.AudioTrack.getMinBufferSize(rate, chans, android.media.AudioFormat.ENCODING_PCM_16BIT);
+                t = new android.media.AudioTrack.Builder()
+                        .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(usage).build())
+                        .setAudioFormat(new android.media.AudioFormat.Builder()
+                                .setSampleRate(rate).setChannelMask(chans)
+                                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).build())
+                        .setBufferSizeInBytes(Math.max(min * 4, 16384))
+                        .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                        .build();
+                t.play();
+                tracks.put(ch, t);
+            }
+            t.write(d, off, d.length - off, android.media.AudioTrack.WRITE_NON_BLOCKING);
+        } catch (Exception e) {
+            log("audio canal " + ch + " : " + e.getMessage());
+        }
+    }
+
+    private void stopTrack(int ch) {
+        android.media.AudioTrack t = tracks.remove(ch);
+        if (t != null) try { t.stop(); t.release(); } catch (Exception ignored) { }
     }
 
     private void ack() throws Exception {
@@ -282,15 +328,19 @@ final class AaLink implements Runnable {
         input.msg(2, new Pb().varint(1, W).varint(2, H));
         Pb chInput = new Pb().varint(1, CH_INPUT).msg(4, input);
 
-        // Sons système (PCM 16 kHz mono) : exigé par Android Auto ; le son principal reste en Bluetooth
-        Pb acfg = new Pb().varint(1, 16000).varint(2, 16).varint(3, 1);
-        Pb sys = new Pb().varint(1, 1).varint(2, 2).msg(3, acfg);
-        Pb chSys = new Pb().varint(1, CH_SYSAUDIO).msg(3, sys);
+        // Sorties audio PCM : voix 16 kHz mono, système 16 kHz mono, musique 48 kHz stéréo
+        Pb chSpeech = new Pb().varint(1, CH_SPEECH).msg(3, new Pb().varint(1, 1).varint(2, 1)
+                .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
+        Pb chSys = new Pb().varint(1, CH_SYSAUDIO).msg(3, new Pb().varint(1, 1).varint(2, 2)
+                .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
+        Pb chMedia = new Pb().varint(1, CH_MEDIA).msg(3, new Pb().varint(1, 1).varint(2, 3)
+                .msg(3, new Pb().varint(1, 48000).varint(2, 16).varint(3, 2)));
 
         Pb info = new Pb().str(1, "Tesla").str(2, "Model Y").str(3, "2026").str(4, "PIXEB0001")
                 .str(5, "Pixeb").str(6, "Pixeb").str(7, "1").str(8, "1.0").varint(9, 1);
 
-        return new Pb().msg(1, chSensor).msg(1, chVideo).msg(1, chInput).msg(1, chSys)
+        return new Pb().msg(1, chSensor).msg(1, chVideo).msg(1, chInput)
+                .msg(1, chSpeech).msg(1, chSys).msg(1, chMedia)
                 .str(2, "Tesla").str(3, "Model Y").str(4, "2026").str(5, "PIXEB0001")
                 .varint(6, 0).str(7, "Pixeb").str(8, "Pixeb").str(9, "1").str(10, "1.0")
                 .bool(11, false).bool(12, false).str(14, "Pixeb").msg(17, info).bytes();
@@ -538,6 +588,7 @@ final class AaLink implements Runnable {
     }
 
     private void close() {
+        for (Integer ch : new java.util.ArrayList<>(tracks.keySet())) stopTrack(ch);
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }
         sock = null;
     }
