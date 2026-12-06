@@ -39,9 +39,10 @@ final class AaLink implements Runnable {
     }
 
     static final int W = 1280, H = 720;
-    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3;
-    /** Sorties audio : voix (GPS/assistant), sons système, musique. */
-    private static final int CH_SPEECH = 4, CH_SYSAUDIO = 5, CH_MEDIA = 6;
+    /** Numérotation classique des canaux (comme TaaDa) : tactile 1, capteurs 2, vidéo 3. */
+    private static final int CH_CTRL = 0, CH_INPUT = 1, CH_SENSOR = 2, CH_VIDEO = 3;
+    /** Audio : seuls les sons système passent par Pixeb (le reste reste en Bluetooth). */
+    private static final int CH_MEDIA = 4, CH_SPEECH = 5, CH_SYSAUDIO = 6;
     private final java.util.Map<Integer, Integer> audioSessions = new java.util.HashMap<>();
     private final java.util.Map<Integer, android.media.AudioTrack> tracks = new java.util.HashMap<>();
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
@@ -339,8 +340,7 @@ final class AaLink implements Runnable {
         Pb info = new Pb().str(1, "Tesla").str(2, "Model Y").str(3, "2026").str(4, "PIXEB0001")
                 .str(5, "Pixeb").str(6, "Pixeb").str(7, "1").str(8, "1.0").varint(9, 1);
 
-        return new Pb().msg(1, chSensor).msg(1, chVideo).msg(1, chInput)
-                .msg(1, chSpeech).msg(1, chSys).msg(1, chMedia)
+        return new Pb().msg(1, chInput).msg(1, chSensor).msg(1, chVideo).msg(1, chSys)
                 .str(2, "Tesla").str(3, "Model Y").str(4, "2026").str(5, "PIXEB0001")
                 .varint(6, 0).str(7, "Pixeb").str(8, "Pixeb").str(9, "1").str(10, "1.0")
                 .bool(11, false).bool(12, false).str(14, "Pixeb").msg(17, info).bytes();
