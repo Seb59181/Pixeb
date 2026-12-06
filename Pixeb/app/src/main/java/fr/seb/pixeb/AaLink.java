@@ -39,7 +39,7 @@ final class AaLink implements Runnable {
     }
 
     static final int W = 1280, H = 720;
-    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3;
+    private static final int CH_CTRL = 0, CH_SENSOR = 1, CH_VIDEO = 2, CH_INPUT = 3, CH_SYSAUDIO = 4;
     /** Touches déclarées : accueil, retour, appel, raccrocher, assistant, médias, flèches. */
     private static final int[] KEYS = {3, 4, 5, 6, 84, 85, 87, 88, 126, 127, 19, 20, 21, 22, 23};
 
@@ -52,7 +52,7 @@ final class AaLink implements Runnable {
     private OutputStream out;
     private SSLEngine ssl;
     private final Object wlock = new Object();
-    private int videoSession = 0;
+    private int videoSession = 0, audioSession = 0;
     private final ByteArrayOutputStream[] frag = new ByteArrayOutputStream[256];
 
     /** Journal des dernières étapes, affiché dans l'appli pour le diagnostic. */
@@ -156,7 +156,7 @@ final class AaLink implements Runnable {
 
     private void handle(Msg m) throws Exception {
         byte[] d = m.data;
-        if (!(m.ch == CH_VIDEO && m.type < 2))
+        if (!((m.ch == CH_VIDEO || m.ch == CH_SYSAUDIO) && m.type < 2))
             step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
         boolean control = m.ch == CH_CTRL || (m.flags & 4) != 0;
         if (control) {
@@ -215,6 +215,21 @@ final class AaLink implements Runnable {
                 default:
                     break;
             }
+        } else if (m.ch == CH_SYSAUDIO) {
+            switch (m.type) {
+                case 0x8000:
+                    send(CH_SYSAUDIO, false, 0x8003, new byte[]{8, 2, 0x10, 1, 0x18, 0}, true);
+                    break;
+                case 0x8001:
+                    audioSession = (int) field(d, 1);
+                    break;
+                case 0x0000:
+                case 0x0001:
+                    send(CH_SYSAUDIO, false, 0x8004, new Pb().varint(1, audioSession).varint(2, 1).bytes(), true);
+                    break;
+                default:
+                    break;
+            }
         } else if (m.ch == CH_INPUT) {
             if (m.type == 0x8002) send(CH_INPUT, false, 0x8003, new byte[]{8, 0}, true);
         } else if (m.ch == CH_SENSOR) {
@@ -239,7 +254,8 @@ final class AaLink implements Runnable {
         Pb sensors = new Pb().msg(1, new Pb().varint(1, 13)).msg(1, new Pb().varint(1, 10));
         Pb chSensor = new Pb().varint(1, CH_SENSOR).msg(2, sensors);
 
-        Pb vcfg = new Pb().varint(1, 2).varint(2, 1).varint(3, 0).varint(4, 0).varint(5, 140);
+        // 1280×720, 30 i/s (valeur 2), marges 0, densité 160
+        Pb vcfg = new Pb().varint(1, 2).varint(2, 2).varint(3, 0).varint(4, 0).varint(5, 160);
         Pb av = new Pb().varint(1, 3).msg(4, vcfg).bool(5, true);
         Pb chVideo = new Pb().varint(1, CH_VIDEO).msg(3, av);
 
@@ -248,10 +264,18 @@ final class AaLink implements Runnable {
         input.msg(2, new Pb().varint(1, W).varint(2, H));
         Pb chInput = new Pb().varint(1, CH_INPUT).msg(4, input);
 
-        return new Pb().msg(1, chSensor).msg(1, chVideo).msg(1, chInput)
-                .str(2, "Pixeb").str(3, "Tesla").str(4, "2026").str(5, "0001")
-                .bool(6, true).str(7, "Pixeb").str(8, "Pixeb").str(9, "1").str(10, "1.0")
-                .bool(11, false).bool(12, false).bytes();
+        // Sons système (PCM 16 kHz mono) : exigé par Android Auto ; le son principal reste en Bluetooth
+        Pb acfg = new Pb().varint(1, 16000).varint(2, 16).varint(3, 1);
+        Pb sys = new Pb().varint(1, 1).varint(2, 2).msg(3, acfg);
+        Pb chSys = new Pb().varint(1, CH_SYSAUDIO).msg(3, sys);
+
+        Pb info = new Pb().str(1, "Tesla").str(2, "Model Y").str(3, "2026").str(4, "PIXEB0001")
+                .str(5, "Pixeb").str(6, "Pixeb").str(7, "1").str(8, "1.0").varint(9, 1);
+
+        return new Pb().msg(1, chSensor).msg(1, chVideo).msg(1, chInput).msg(1, chSys)
+                .str(2, "Tesla").str(3, "Model Y").str(4, "2026").str(5, "PIXEB0001")
+                .varint(6, 0).str(7, "Pixeb").str(8, "Pixeb").str(9, "1").str(10, "1.0")
+                .bool(11, false).bool(12, false).str(14, "Pixeb").msg(17, info).bytes();
     }
 
     // ------------------------------------------------------------ commandes
