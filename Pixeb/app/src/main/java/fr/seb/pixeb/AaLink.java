@@ -148,6 +148,21 @@ final class AaLink implements Runnable {
         step("authentification");
         send(CH_CTRL, true, 4, new byte[]{8, 0}, false);
         step("attente d'Android Auto");
+
+        // Maintien de connexion : ping toutes les secondes (exigé sur une connexion réseau)
+        final Socket mine = sock;
+        Thread ping = new Thread(() -> {
+            while (alive && sock == mine && !mine.isClosed()) {
+                try {
+                    send(CH_CTRL, true, 11, new Pb().varint(1, System.nanoTime() / 1000).bytes(), true);
+                } catch (Exception e) {
+                    break;
+                }
+                sleep(1000);
+            }
+        }, "pixeb-aa-ping");
+        ping.setDaemon(true);
+        ping.start();
         listener.onStatus("Accepte Android Auto sur le téléphone (bouton « Continuer »)…", false);
 
         // 4. Boucle de messages
@@ -156,7 +171,7 @@ final class AaLink implements Runnable {
 
     private void handle(Msg m) throws Exception {
         byte[] d = m.data;
-        if (!((m.ch == CH_VIDEO || m.ch == CH_SYSAUDIO) && m.type < 2))
+        if (!((m.ch == CH_VIDEO || m.ch == CH_SYSAUDIO) && m.type < 2) && !(m.ch == CH_CTRL && m.type == 12))
             step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
         boolean control = m.ch == CH_CTRL || (m.flags & 4) != 0;
         if (control) {
