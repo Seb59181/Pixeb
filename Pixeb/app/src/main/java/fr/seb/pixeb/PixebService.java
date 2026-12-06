@@ -7,12 +7,9 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.IBinder;
-import android.os.Looper;
 import android.os.PowerManager;
 
 import java.io.ByteArrayOutputStream;
@@ -22,23 +19,41 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.LinkedBlockingQueue;
 
 /**
  * Service de premier plan :
- *  - lit le GPS du téléphone chaque seconde ;
- *  - sert la page Pixeb et la position (/gps) sur le port 8080,
- *    pour le navigateur de la Tesla connectée au partage de connexion.
+ *  - se connecte à Android Auto (serveur d'unité principale, port 5277) ;
+ *  - sert la page Pixeb sur le port 8080 et diffuse la vidéo d'Android Auto
+ *    au navigateur de la Tesla par WebSocket (/ws) ;
+ *  - renvoie les touchers et les raccourcis de la Tesla vers Android Auto.
  */
-public class PixebService extends Service implements LocationListener {
+public class PixebService extends Service implements AaLink.Listener {
 
     public static final int PORT = 8080;
     public static volatile boolean running = false;
-    public static volatile Location last = null;
+    public static volatile String aaStatus = "";
+    public static volatile boolean aaConnected = false;
+    public static volatile int clients = 0;
 
     private ServerSocket server;
-    private Thread serverThread;
     private PowerManager.WakeLock wake;
+    private AaLink aa;
+
+    // Vidéo : SPS/PPS + images depuis la dernière image clé, pour les nouveaux écrans
+    private final Object vlock = new Object();
+    private byte[] config;
+    private final List<byte[]> gop = new ArrayList<>();
+    private int gopBytes = 0;
+    private final CopyOnWriteArrayList<Client> wsClients = new CopyOnWriteArrayList<>();
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -47,18 +62,12 @@ public class PixebService extends Service implements LocationListener {
         startForegroundNotif();
 
         PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pixeb:gps");
+        wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pixeb:aa");
         wake.acquire(12 * 60 * 60 * 1000L);
 
-        try {
-            LocationManager lm = (LocationManager) getSystemService(LOCATION_SERVICE);
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this, Looper.getMainLooper());
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 5000, 0, this, Looper.getMainLooper());
-        } catch (SecurityException ignored) { }
-
-        serverThread = new Thread(this::serve, "pixeb-http");
-        serverThread.start();
+        new Thread(this::serve, "pixeb-http").start();
+        aa = new AaLink(this, this);
+        new Thread(aa, "pixeb-aa").start();
         return START_STICKY;
     }
 
@@ -69,61 +78,137 @@ public class PixebService extends Service implements LocationListener {
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(this, "pixeb")
                 .setContentTitle("Pixeb actif")
-                .setContentText("Page Tesla servie sur le port " + PORT)
-                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentText("Android Auto pour la Tesla — port " + PORT)
+                .setSmallIcon(android.R.drawable.ic_menu_compass)
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
         if (Build.VERSION.SDK_INT >= 29)
-            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         else
             startForeground(1, n);
     }
 
-    // ---------- Mini serveur HTTP ----------
+    // ------------------------------------------------------- Android Auto
+
+    @Override
+    public void onStatus(String status, boolean connected) {
+        aaStatus = status;
+        aaConnected = connected;
+        if (!connected) synchronized (vlock) { config = null; gop.clear(); gopBytes = 0; }
+        broadcastText(statusJson());
+    }
+
+    @Override
+    public void onVideo(byte[] data, boolean isConfig) {
+        boolean key = isConfig || hasKeyFrame(data);
+        synchronized (vlock) {
+            if (isConfig) {
+                config = data;
+            } else {
+                if (key || gopBytes > 6_000_000) { gop.clear(); gopBytes = 0; }
+                gop.add(data);
+                gopBytes += data.length;
+            }
+        }
+        for (Client c : wsClients) c.video(data);
+    }
+
+    /** Vrai si le flux H.264 (Annex B) contient une image IDR ou un SPS. */
+    private static boolean hasKeyFrame(byte[] d) {
+        for (int i = 0; i + 3 < d.length; i++) {
+            if (d[i] == 0 && d[i + 1] == 0 && (d[i + 2] == 1 || (d[i + 2] == 0 && d[i + 3] == 1))) {
+                int p = d[i + 2] == 1 ? i + 3 : i + 4;
+                if (p < d.length) {
+                    int t = d[p] & 0x1f;
+                    if (t == 5 || t == 7) return true;
+                }
+                i = p;
+            }
+        }
+        return false;
+    }
+
+    private String statusJson() {
+        int batt = -1;
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            batt = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        } catch (Exception ignored) { }
+        return String.format(Locale.US, "{\"s\":%s,\"c\":%b,\"b\":%d}",
+                quote(aaStatus), aaConnected, batt);
+    }
+
+    private static String quote(String s) {
+        return "\"" + String.valueOf(s).replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    private void broadcastText(String t) {
+        for (Client c : wsClients) c.text(t);
+    }
+
+    // ------------------------------------------------------- HTTP + WebSocket
+
     private void serve() {
         try {
             server = new ServerSocket(PORT, 50, InetAddress.getByName("0.0.0.0"));
             server.setReuseAddress(true);
             while (running) {
                 Socket s = server.accept();
-                new Thread(() -> handle(s)).start();
+                new Thread(() -> handle(s), "pixeb-req").start();
             }
         } catch (Exception ignored) { }
     }
 
-    private void handle(Socket s) {
-        try (Socket sock = s) {
+    private void handle(Socket sock) {
+        try {
             sock.setSoTimeout(5000);
             InputStream in = sock.getInputStream();
-            StringBuilder line = new StringBuilder();
-            int c;
-            while ((c = in.read()) != -1 && c != '\n') line.append((char) c); int nl = 0; while (nl < 2 && (c = in.read()) != -1) { if (c == 10) nl++; else if (c != 13) nl = 0; }
-            String[] parts = line.toString().trim().split(" ");
+            String first = readLine(in);
+            Map<String, String> hdr = new HashMap<>();
+            String l;
+            while (!(l = readLine(in)).isEmpty()) {
+                int c = l.indexOf(':');
+                if (c > 0) hdr.put(l.substring(0, c).trim().toLowerCase(Locale.ROOT), l.substring(c + 1).trim());
+            }
+            String[] parts = first.trim().split(" ");
             String path = parts.length > 1 ? parts[1] : "/";
             int q = path.indexOf('?');
             if (q >= 0) path = path.substring(0, q);
 
             OutputStream out = sock.getOutputStream();
-            if (path.equals("/gps")) {
-                send(out, 200, "application/json", gpsJson().getBytes(StandardCharsets.UTF_8));
-            } else if (path.equals("/") || path.equals("/index.html")) {
+            if (path.equals("/ws") && hdr.containsKey("sec-websocket-key")) {
+                sock.setSoTimeout(0);
+                sock.setTcpNoDelay(true);
+                String accept = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-1").digest(
+                        (hdr.get("sec-websocket-key") + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+                                .getBytes(StandardCharsets.UTF_8)));
+                out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Accept: " + accept + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                new Client(sock, in, out).run();
+                return;
+            }
+            if (path.equals("/") || path.equals("/index.html")) {
                 send(out, 200, "text/html; charset=utf-8", asset("index.html"));
+            } else if (path.equals("/jmuxer.min.js")) {
+                send(out, 200, "application/javascript", asset("jmuxer.min.js"));
+            } else if (path.equals("/status")) {
+                send(out, 200, "application/json", statusJson().getBytes(StandardCharsets.UTF_8));
             } else {
                 send(out, 404, "text/plain", "Introuvable".getBytes(StandardCharsets.UTF_8));
             }
-        } catch (Exception ignored) { }
+            sock.close();
+        } catch (Exception e) {
+            try { sock.close(); } catch (Exception ignored) { }
+        }
     }
 
-    private String gpsJson() {
-        Location l = last;
-        if (l == null) return "{\"lat\":null}";
-        return String.format(Locale.US,
-                "{\"lat\":%.7f,\"lon\":%.7f,\"speed\":%s,\"bearing\":%s,\"acc\":%.1f,\"t\":%d}",
-                l.getLatitude(), l.getLongitude(),
-                l.hasSpeed() ? String.format(Locale.US, "%.2f", l.getSpeed()) : "null",
-                l.hasBearing() ? String.format(Locale.US, "%.1f", l.getBearing()) : "null",
-                l.getAccuracy(), l.getTime());
+    private static String readLine(InputStream in) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        int c;
+        while ((c = in.read()) != -1 && c != '\n') if (c != '\r') sb.append((char) c);
+        return sb.toString();
     }
 
     private byte[] asset(String name) throws Exception {
@@ -141,33 +226,155 @@ public class PixebService extends Service implements LocationListener {
                 + "Content-Type: " + type + "\r\n"
                 + "Content-Length: " + body.length + "\r\n"
                 + "Cache-Control: no-store\r\n"
-                + "Access-Control-Allow-Origin: *\r\n"
                 + "Connection: close\r\n\r\n";
         out.write(head.getBytes(StandardCharsets.UTF_8));
         out.write(body);
         out.flush();
     }
 
-    // ---------- GPS ----------
-    @Override
-    public void onLocationChanged(Location loc) {
-        Location prev = last;
-        // Garde le GPS s'il est récent et plus précis que la position réseau
-        if (prev != null && LocationManager.NETWORK_PROVIDER.equals(loc.getProvider())
-                && LocationManager.GPS_PROVIDER.equals(prev.getProvider())
-                && loc.getTime() - prev.getTime() < 10000) return;
-        last = loc;
+    /** Un écran (navigateur Tesla) connecté en WebSocket. */
+    private final class Client {
+        final Socket sock;
+        final InputStream in;
+        final OutputStream out;
+        final LinkedBlockingQueue<byte[]> queue = new LinkedBlockingQueue<>();
+        volatile boolean open = true;
+        volatile int queued = 0;
+
+        Client(Socket s, InputStream in, OutputStream out) {
+            sock = s;
+            this.in = in;
+            this.out = out;
+        }
+
+        void run() {
+            wsClients.add(this);
+            clients = wsClients.size();
+            text(statusJson());
+            synchronized (vlock) {
+                if (config != null) video(config);
+                for (byte[] f : gop) video(f);
+            }
+            Thread w = new Thread(this::writer, "pixeb-ws-w");
+            w.start();
+            try {
+                reader();
+            } catch (Exception ignored) {
+            } finally {
+                open = false;
+                queue.offer(new byte[0]);
+                wsClients.remove(this);
+                clients = wsClients.size();
+                try { sock.close(); } catch (Exception ignored) { }
+            }
+        }
+
+        void video(byte[] d) { enqueue(frame(2, d)); }
+        void text(String t) { enqueue(frame(1, t.getBytes(StandardCharsets.UTF_8))); }
+
+        private void enqueue(byte[] f) {
+            if (!open) return;
+            // Écran trop lent : on vide et on repart de la dernière image clé
+            if (queued > 8_000_000) {
+                queue.clear();
+                queued = 0;
+                synchronized (vlock) {
+                    if (config != null) push(frame(2, config));
+                    for (byte[] g : gop) push(frame(2, g));
+                }
+                return;
+            }
+            push(f);
+        }
+
+        private void push(byte[] f) {
+            queued += f.length;
+            queue.offer(f);
+        }
+
+        private void writer() {
+            try {
+                while (open) {
+                    byte[] f = queue.take();
+                    if (f.length == 0) break;
+                    queued -= f.length;
+                    out.write(f);
+                    if (queue.isEmpty()) out.flush();
+                }
+            } catch (Exception ignored) {
+                open = false;
+                try { sock.close(); } catch (Exception e) { }
+            }
+        }
+
+        private void reader() throws Exception {
+            while (open) {
+                int b0 = in.read();
+                int b1 = in.read();
+                if (b0 < 0 || b1 < 0) return;
+                int op = b0 & 0x0f;
+                long len = b1 & 0x7f;
+                if (len == 126) len = (in.read() << 8) | in.read();
+                else if (len == 127) { len = 0; for (int i = 0; i < 8; i++) len = (len << 8) | in.read(); }
+                byte[] mask = new byte[4];
+                if ((b1 & 0x80) != 0) readFully(mask);
+                byte[] p = new byte[(int) len];
+                readFully(p);
+                if ((b1 & 0x80) != 0) for (int i = 0; i < p.length; i++) p[i] ^= mask[i & 3];
+                if (op == 8) return;
+                if (op == 9) { enqueue(frame(10, p)); continue; }
+                if (op == 1) command(new String(p, StandardCharsets.UTF_8));
+            }
+        }
+
+        private void readFully(byte[] b) throws Exception {
+            int o = 0;
+            while (o < b.length) {
+                int n = in.read(b, o, b.length - o);
+                if (n < 0) throw new java.io.EOFException();
+                o += n;
+            }
+        }
     }
 
-    @SuppressWarnings("deprecation")
-    @Override public void onStatusChanged(String p, int s, android.os.Bundle e) { }
-    @Override public void onProviderEnabled(String p) { }
-    @Override public void onProviderDisabled(String p) { }
+    /** Commandes de la page : "t,action,x,y" (toucher) ou "k,code" (touche). */
+    private void command(String s) {
+        AaLink link = aa;
+        if (link == null) return;
+        try {
+            String[] p = s.split(",");
+            if (p[0].equals("t") && p.length >= 4)
+                link.touch(Integer.parseInt(p[1]), Integer.parseInt(p[2]), Integer.parseInt(p[3]));
+            else if (p[0].equals("k") && p.length >= 2)
+                link.key(Integer.parseInt(p[1]));
+            else if (p[0].equals("s"))
+                broadcastText(statusJson());
+        } catch (Exception ignored) { }
+    }
+
+    private static byte[] frame(int op, byte[] p) {
+        int n = p.length;
+        byte[] h;
+        if (n < 126) h = new byte[]{(byte) (0x80 | op), (byte) n};
+        else if (n < 65536) h = new byte[]{(byte) (0x80 | op), 126, (byte) (n >> 8), (byte) n};
+        else {
+            h = new byte[10];
+            h[0] = (byte) (0x80 | op);
+            h[1] = 127;
+            for (int i = 0; i < 8; i++) h[9 - i] = (byte) ((long) n >> (8 * i));
+        }
+        byte[] f = new byte[h.length + n];
+        System.arraycopy(h, 0, f, 0, h.length);
+        System.arraycopy(p, 0, f, h.length, n);
+        return f;
+    }
 
     @Override
     public void onDestroy() {
         running = false;
-        try { ((LocationManager) getSystemService(LOCATION_SERVICE)).removeUpdates(this); } catch (Exception ignored) { }
+        aaConnected = false;
+        if (aa != null) aa.stop();
+        for (Client c : wsClients) { c.open = false; try { c.sock.close(); } catch (Exception ignored) { } }
         try { if (server != null) server.close(); } catch (Exception ignored) { }
         if (wake != null && wake.isHeld()) wake.release();
         super.onDestroy();

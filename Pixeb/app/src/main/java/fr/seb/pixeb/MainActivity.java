@@ -7,7 +7,6 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.location.Location;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -51,7 +50,7 @@ public class MainActivity extends Activity {
 
         TextView title = text("Pixeb", 40, INK, true);
         col.addView(title);
-        col.addView(text("Navigation pour le navigateur de ta Tesla", 16, MUTE, false));
+        col.addView(text("Android Auto dans le navigateur de ta Tesla", 16, MUTE, false));
 
         status = text("", 18, INK, true);
         status.setPadding(0, dp(28), 0, dp(6));
@@ -99,12 +98,26 @@ public class MainActivity extends Activity {
         });
         col.addView(hotspot);
 
+        Button aaBtn = new Button(this);
+        aaBtn.setText("Ouvrir les réglages d'Android Auto");
+        aaBtn.setAllCaps(false);
+        aaBtn.setTextColor(INK);
+        aaBtn.setBackground(round(Color.parseColor("#22282E")));
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(-1, dp(56));
+        lp3.topMargin = dp(12);
+        aaBtn.setLayoutParams(lp3);
+        aaBtn.setOnClickListener(v -> openAndroidAuto());
+        col.addView(aaBtn);
+
         TextView steps = text(
-                "1. Active le partage de connexion Wi-Fi du téléphone.\n" +
-                "2. Dans la Tesla : Wi-Fi → connecte-toi au point d'accès du téléphone.\n" +
-                "3. Appuie sur « Démarrer » ci-dessus.\n" +
-                "4. Ouvre le navigateur de la Tesla et tape l'adresse affichée. Ajoute-la en favori.\n\n" +
-                "La page utilise le GPS du téléphone et sa connexion 4G/5G pour la carte.",
+                "Première fois : dans les réglages d'Android Auto, touche 10 fois « Version » pour activer le mode développeur.\n\n" +
+                "À chaque trajet :\n" +
+                "1. Android Auto → menu ⋮ → « Démarrer le serveur de l'unité principale » (à refaire après chaque redémarrage du téléphone).\n" +
+                "2. Active le partage de connexion Wi-Fi et connecte la Tesla dessus.\n" +
+                "3. Appuie sur « Démarrer » ci-dessus, puis sur « Continuer » si Android Auto le demande.\n" +
+                "4. Dans le navigateur de la Tesla, ouvre l'adresse affichée (mets-la en favori).\n\n" +
+                "Le son passe par le Bluetooth de la Tesla. Dans Waze, active « Volume Media ». " +
+                "Mets Pixeb et Android Auto en batterie « Sans restriction ».",
                 15, MUTE, false);
         steps.setPadding(0, dp(24), 0, 0);
         steps.setLineSpacing(0, 1.3f);
@@ -120,18 +133,21 @@ public class MainActivity extends Activity {
 
     private void askPermissions() {
         List<String> p = new ArrayList<>();
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED)
-            p.add(Manifest.permission.ACCESS_FINE_LOCATION);
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             p.add(Manifest.permission.POST_NOTIFICATIONS);
         if (!p.isEmpty()) requestPermissions(p.toArray(new String[0]), 1);
     }
 
-    private void start() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-            askPermissions();
-            return;
+    private void openAndroidAuto() {
+        String pkg = "com.google.android.projection.gearhead";
+        Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (i == null) {
+            i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + pkg));
         }
+        try { startActivity(i); } catch (Exception ignored) { }
+    }
+
+    private void start() {
         startForegroundService(new Intent(this, PixebService.class));
     }
 
@@ -170,11 +186,10 @@ public class MainActivity extends Activity {
             address.setText(sb);
         }
 
-        Location l = PixebService.last;
         if (!on) gps.setText("");
-        else if (l == null) gps.setText("Recherche du signal GPS…");
-        else gps.setText(String.format(Locale.FRANCE, "GPS ±%.0f m · %.0f km/h",
-                l.getAccuracy(), l.hasSpeed() ? l.getSpeed() * 3.6 : 0));
+        else gps.setText((PixebService.aaConnected ? "✔ " : "") + PixebService.aaStatus
+                + (PixebService.clients > 0 ? "\nTesla connectée" : "\nTesla : page non ouverte"));
+        gps.setTextColor(on && PixebService.aaConnected ? Color.parseColor("#2FBF71") : MUTE);
     }
 
     /** Adresses IPv4 locales (partage de connexion en premier). */
