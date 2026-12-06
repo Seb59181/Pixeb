@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
 
     private TextView status, address, gps, logView;
     private Button toggle;
+    private Button battBtn;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override
@@ -109,6 +110,17 @@ public class MainActivity extends Activity {
         aaBtn.setOnClickListener(v -> openAndroidAuto());
         col.addView(aaBtn);
 
+        battBtn = new Button(this);
+        battBtn.setAllCaps(false);
+        battBtn.setTextColor(INK);
+        battBtn.setBackground(round(Color.parseColor("#22282E")));
+        LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(-1, dp(56));
+        lp4.topMargin = dp(12);
+        battBtn.setLayoutParams(lp4);
+        battBtn.setOnClickListener(v -> askBattery());
+        col.addView(battBtn);
+        updateBattery();
+
         TextView steps = text(
                 "Première fois : dans les réglages d'Android Auto, touche 10 fois « Version » pour activer le mode développeur.\n\n" +
                 "À chaque trajet :\n" +
@@ -162,6 +174,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        updateBattery();
         tick();
     }
 
@@ -174,6 +187,36 @@ public class MainActivity extends Activity {
     private void tick() {
         refresh();
         h.postDelayed(this::tick, 2000);
+    }
+
+    private boolean batteryFree() {
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    private void updateBattery() {
+        if (battBtn == null) return;
+        battBtn.setText(batteryFree()
+                ? "Batterie : Pixeb non restreint ✓"
+                : "Autoriser Pixeb à fonctionner sans restriction de batterie");
+    }
+
+    private void askBattery() {
+        try {
+            if (!batteryFree()) {
+                Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                i.setData(android.net.Uri.parse("package:" + getPackageName()));
+                startActivity(i);
+                return;
+            }
+        } catch (Exception ignored) { }
+        try {
+            startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (Exception e) {
+            Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            i.setData(android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        }
     }
 
     private void refresh() {
