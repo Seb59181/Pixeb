@@ -20,8 +20,8 @@ html,body{height:100%;background:var(--bg);color:var(--ink);font:18px/1.3 system
 #info{font-size:14px;color:var(--mute);text-align:center;line-height:1.5}
 #dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--red);margin-right:4px;vertical-align:middle}
 #dot.on{background:var(--green)}
-#stage{position:relative;flex:1;background:#000;touch-action:none}
-video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;pointer-events:none}
+#stage{position:relative;flex:1;background:#000;touch-action:none;overflow:hidden}
+video{position:absolute;left:0;top:0;background:#000;pointer-events:none}
 #wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:40px}
 #card{max-width:720px;background:#15181c;border-radius:24px;padding:36px 40px}
 #card h1{font-size:34px;margin-bottom:8px}
@@ -67,6 +67,9 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 <script>
 (function(){
 const W=1280,H=720;
+// Zone utile d'Android Auto : 1074×720 au centre de l'image 1280×720 (marge de 206 px annoncée)
+const MX=103,CW=1074,CH=720;
+let lay={sc:1,cx:0,cy:0};
 const v=document.getElementById('v'),stage=document.getElementById('stage'),wait=document.getElementById('wait'),
       msg=document.getElementById('msg'),dot=document.getElementById('dot'),batt=document.getElementById('batt');
 let ws=null,mux=null,connected=false,gotVideo=false;
@@ -114,11 +117,24 @@ function connect(){
 function cmd(s){if(ws&&ws.readyState===1)ws.send(s)}
 
 // Touchers sur la vidéo → Android Auto (coordonnées 1280×720)
+// Recadre la vidéo pour que la zone utile remplisse l'écran
+function layout(){
+  const r=stage.getBoundingClientRect();
+  const sc=Math.min(r.width/CW,r.height/CH);
+  const cx=(r.width-CW*sc)/2, cy=(r.height-CH*sc)/2;
+  v.style.width=(W*sc)+'px'; v.style.height=(H*sc)+'px';
+  v.style.left=(cx-MX*sc)+'px'; v.style.top=cy+'px';
+  lay={sc:sc,cx:cx,cy:cy};
+}
+window.addEventListener('resize',layout);
+document.addEventListener('fullscreenchange',function(){setTimeout(layout,100)});
+setTimeout(layout,0);setInterval(layout,2000);
+
+// Touchers → coordonnées dans l'interface d'Android Auto (sans la marge)
 function map(ev){
   const r=stage.getBoundingClientRect();
-  const sc=Math.min(r.width/W,r.height/H),vw=W*sc,vh=H*sc,ox=(r.width-vw)/2,oy=(r.height-vh)/2;
-  const x=Math.round((ev.clientX-r.left-ox)/sc),y=Math.round((ev.clientY-r.top-oy)/sc);
-  return [Math.max(0,Math.min(W-1,x)),Math.max(0,Math.min(H-1,y))];
+  const x=Math.round((ev.clientX-r.left-lay.cx)/lay.sc), y=Math.round((ev.clientY-r.top-lay.cy)/lay.sc);
+  return [Math.max(0,Math.min(CW-1,x)),Math.max(0,Math.min(CH-1,y))];
 }
 let down=false,lastMove=0;
 stage.addEventListener('pointerdown',function(e){if(!connected)return;down=true;try{stage.setPointerCapture(e.pointerId)}catch(x){}const p=map(e);cmd('t,0,'+p[0]+','+p[1]);e.preventDefault()});
