@@ -127,12 +127,13 @@ final class AaLink implements Runnable {
         sock = new Socket();
         sock.connect(new InetSocketAddress("127.0.0.1", 5277), 3000);
         sock.setTcpNoDelay(true);
+        sock.setSoTimeout(8000); // pas de blocage pendant la mise en route
         in = new DataInputStream(sock.getInputStream());
         out = sock.getOutputStream();
 
         // 1. Version
         step("demande de version");
-        send(CH_CTRL, true, 1, new byte[]{0, 1, 0, 7}, false);
+        send(CH_CTRL, true, 1, new byte[]{0, 1, 0, 1}, false);
         Msg v = read();
         log("réponse version : type " + v.type + " [" + hex(v.data, 16) + "]");
         if (v.type != 2) throw new IllegalStateException("version inattendue " + v.type);
@@ -148,6 +149,7 @@ final class AaLink implements Runnable {
         step("authentification");
         send(CH_CTRL, true, 4, new byte[]{8, 0}, false);
         step("attente d'Android Auto");
+        sock.setSoTimeout(0);
 
         // Maintien de connexion : ping toutes les secondes (exigé sur une connexion réseau)
         final Socket mine = sock;
