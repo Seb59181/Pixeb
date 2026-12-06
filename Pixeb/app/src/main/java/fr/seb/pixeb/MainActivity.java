@@ -123,30 +123,6 @@ public class MainActivity extends Activity {
         steps.setLineSpacing(0, 1.3f);
         col.addView(steps);
 
-        Button capture = new Button(this);
-        capture.setText("Diagnostic : capturer TaaDa");
-        capture.setAllCaps(false);
-        capture.setTextColor(INK);
-        capture.setBackground(round(Color.parseColor("#22282E")));
-        LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(-1, dp(56));
-        lp4.topMargin = dp(24);
-        capture.setLayoutParams(lp4);
-        capture.setOnClickListener(v -> {
-            if (PixebService.running) stopService(new Intent(this, PixebService.class));
-            if (!CaptureServer.running) {
-                h.postDelayed(() -> new Thread(new CaptureServer(this), "pixeb-capture").start(), 1500);
-                capture.setText("Capture en cours… lance TaaDa (DÉMARRER)");
-            } else {
-                CaptureServer.stop();
-                capture.setText("Diagnostic : capturer TaaDa");
-            }
-        });
-        col.addView(capture);
-        TextView capHelp = text("Avant : arrête le serveur de l'unité principale (Android Auto → ⋮ → Arrêter). " +
-                "Appuie ici, puis sur DÉMARRER dans TaaDa. Ensuite : adb logcat -d > capture.txt", 13, MUTE, false);
-        capHelp.setPadding(0, dp(6), 0, 0);
-        col.addView(capHelp);
-
         TextView logTitle = text("Journal Android Auto (pour le diagnostic)", 15, INK, true);
         logTitle.setPadding(0, dp(24), 0, dp(6));
         col.addView(logTitle);

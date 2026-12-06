@@ -320,23 +320,39 @@ final class AaLink implements Runnable {
         send(CH_VIDEO, false, 0x8004, p.bytes(), true);
     }
 
+    /** Marge horizontale annoncée (px) : règle la largeur utile pour remplir l'écran de la Tesla. */
+    static volatile int margin = 206;
+
     /**
-     * Description de l'écran : copie exacte de ce qu'annonce TaaDa (capturée avec le mode diagnostic).
-     * Tactile canal 1, capteurs canal 2, vidéo canal 3 (1280×720, 30 i/s, marge 206, 120 dpi),
+     * Description de l'écran, reprise de celle de TaaDa (capturée avec le mode diagnostic) :
+     * tactile canal 1, capteurs canal 2, vidéo canal 3 (1280×720, 30 i/s, 120 dpi, marge réglable),
      * micro canal 4, sons système canal 6, lecture média canal 9, identité « Desktop Head Unit ».
+     * Avec une marge de 206, les octets sont identiques à ceux de TaaDa.
      */
-    private static final String SDP_HEX =
-            "0a1f0801221b0a0f010203040506131415161754555758120808800a10d00518010a14080212100a" +
-            "02080d0a02080a0a0208010a0208070a1508031a110803220b0802100218ce012000287838000a11" +
-            "08061a0d080110021a0708807d101018010a0f08042a0b0801120708807d101018010a0408094a00" +
-            "30008a01500a06476f6f676c6512194465736b746f70204865616420556e6974202d206464386230" +
-            "2a06476f6f676c6532194465736b746f70204865616420556e6974202d2064643862303a03485552" +
-            "4203312e31";
+    static byte[] sdp(int marginWidth) {
+        byte[] keys = {1, 2, 3, 4, 5, 6, 0x13, 0x14, 0x15, 0x16, 0x17, 0x54, 0x55, 0x57, 0x58};
+        Pb input = new Pb().varint(1, CH_INPUT).msg(4, new Pb().blob(1, keys)
+                .msg(2, new Pb().varint(1, W).varint(2, H).varint(3, 1)));
+        Pb sensor = new Pb().varint(1, CH_SENSOR).msg(2, new Pb()
+                .msg(1, new Pb().varint(1, 13)).msg(1, new Pb().varint(1, 10))
+                .msg(1, new Pb().varint(1, 1)).msg(1, new Pb().varint(1, 7)));
+        Pb video = new Pb().varint(1, CH_VIDEO).msg(3, new Pb().varint(1, 3)
+                .msg(4, new Pb().varint(1, 2).varint(2, 2).varint(3, marginWidth).varint(4, 0).varint(5, 120))
+                .varint(7, 0));
+        Pb sys = new Pb().varint(1, CH_SYSAUDIO).msg(3, new Pb().varint(1, 1).varint(2, 2)
+                .msg(3, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
+        Pb mic = new Pb().varint(1, CH_MIC).msg(5, new Pb().varint(1, 1)
+                .msg(2, new Pb().varint(1, 16000).varint(2, 16).varint(3, 1)));
+        Pb play = new Pb().varint(1, CH_PLAYBACK).blob(9, new byte[0]);
+        Pb info = new Pb().str(1, "Google").str(2, "Desktop Head Unit - dd8b0")
+                .str(5, "Google").str(6, "Desktop Head Unit - dd8b0").str(7, "HUR").str(8, "1.1");
+        return new Pb().msg(1, input).msg(1, sensor).msg(1, video).msg(1, sys).msg(1, mic).msg(1, play)
+                .varint(6, 0).msg(17, info).bytes();
+    }
 
     private byte[] discovery() {
-        byte[] b = new byte[SDP_HEX.length() / 2];
-        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(SDP_HEX.substring(2 * i, 2 * i + 2), 16);
-        return b;
+        log("description de l'écran avec une marge de " + margin + " px");
+        return sdp(margin);
     }
 
     // ------------------------------------------------------------ commandes

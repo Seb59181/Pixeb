@@ -65,6 +65,7 @@ public class PixebService extends Service implements AaLink.Listener {
         wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pixeb:aa");
         wake.acquire(12 * 60 * 60 * 1000L);
 
+        AaLink.margin = getSharedPreferences("pixeb", MODE_PRIVATE).getInt("margin", 206);
         new Thread(this::serve, "pixeb-http").start();
         aa = new AaLink(this, this);
         new Thread(aa, "pixeb-aa").start();
@@ -135,8 +136,8 @@ public class PixebService extends Service implements AaLink.Listener {
             BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
             batt = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
         } catch (Exception ignored) { }
-        return String.format(Locale.US, "{\"s\":%s,\"c\":%b,\"b\":%d}",
-                quote(aaStatus), aaConnected, batt);
+        return String.format(Locale.US, "{\"s\":%s,\"c\":%b,\"b\":%d,\"m\":%d}",
+                quote(aaStatus), aaConnected, batt, AaLink.margin);
     }
 
     private static String quote(String s) {
@@ -349,7 +350,29 @@ public class PixebService extends Service implements AaLink.Listener {
                 link.key(Integer.parseInt(p[1]));
             else if (p[0].equals("s"))
                 broadcastText(statusJson());
+            else if (p[0].equals("a") && p.length >= 3)
+                screen(Double.parseDouble(p[1]), Double.parseDouble(p[2]));
         } catch (Exception ignored) { }
+    }
+
+    /** Adapte la largeur utile d'Android Auto aux proportions de l'écran de la Tesla. */
+    private synchronized void screen(double w, double h) {
+        if (w < 100 || h < 100) return;
+        int m = (int) Math.round(1280 - 720 * w / h);
+        m = Math.max(0, Math.min(560, m)) & ~1;
+        if (Math.abs(m - AaLink.margin) < 8) return;
+        AaLink.log("écran " + (int) w + "×" + (int) h + " : nouvelle marge " + m + " px, reconnexion");
+        AaLink.margin = m;
+        getSharedPreferences("pixeb", MODE_PRIVATE).edit().putInt("margin", m).apply();
+        AaLink old = aa;
+        aa = new AaLink(this, this);
+        if (old != null) old.stop();
+        final AaLink next = aa;
+        new Thread(() -> {
+            try { Thread.sleep(1500); } catch (InterruptedException ignored) { }
+            next.run();
+        }, "pixeb-aa").start();
+        broadcastText(statusJson());
     }
 
     private static byte[] frame(int op, byte[] p) {
