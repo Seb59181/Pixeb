@@ -55,6 +55,34 @@ final class AaLink implements Runnable {
     private int videoSession = 0;
     private final ByteArrayOutputStream[] frag = new ByteArrayOutputStream[256];
 
+    /** Journal des dernières étapes, affiché dans l'appli pour le diagnostic. */
+    static final java.util.LinkedList<String> LOG = new java.util.LinkedList<>();
+    private String stage = "";
+
+    static void log(String s) {
+        String t = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(new java.util.Date());
+        synchronized (LOG) {
+            LOG.addLast(t + "  " + s);
+            while (LOG.size() > 40) LOG.removeFirst();
+        }
+    }
+
+    static String logText() {
+        synchronized (LOG) {
+            StringBuilder b = new StringBuilder();
+            for (int i = LOG.size() - 1; i >= 0; i--) b.append(LOG.get(i)).append('\n');
+            return b.toString();
+        }
+    }
+
+    private void step(String s) { stage = s; log(s); }
+
+    private static String hex(byte[] d, int max) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < Math.min(d.length, max); i++) b.append(String.format("%02x ", d[i] & 0xff));
+        return b.toString().trim();
+    }
+
     AaLink(Context ctx, Listener l) {
         this.ctx = ctx.getApplicationContext();
         this.listener = l;
@@ -73,7 +101,8 @@ final class AaLink implements Runnable {
             try {
                 session();
             } catch (Exception e) {
-                if (alive) listener.onStatus(explain(e), false);
+                log("ERREUR à l'étape « " + stage + " » : " + e.getClass().getSimpleName() + " " + e.getMessage());
+                if (alive) listener.onStatus(explain(e) + "\n(étape : " + stage + ")", false);
             }
             ready = false;
             close();
@@ -94,6 +123,7 @@ final class AaLink implements Runnable {
 
     private void session() throws Exception {
         listener.onStatus("Connexion à Android Auto…", false);
+        step("connexion au port 5277");
         sock = new Socket();
         sock.connect(new InetSocketAddress("127.0.0.1", 5277), 3000);
         sock.setTcpNoDelay(true);
@@ -101,16 +131,23 @@ final class AaLink implements Runnable {
         out = sock.getOutputStream();
 
         // 1. Version
+        step("demande de version");
         send(CH_CTRL, true, 1, new byte[]{0, 1, 0, 1}, false);
         Msg v = read();
+        log("réponse version : type " + v.type + " [" + hex(v.data, 16) + "]");
         if (v.type != 2) throw new IllegalStateException("version inattendue " + v.type);
 
         // 2. Chiffrement (Pixeb = client TLS avec le certificat d'écran de voiture)
+        step("chargement du certificat");
         ssl = newEngine();
+        step("chiffrement TLS");
         handshake();
+        log("TLS OK : " + ssl.getSession().getProtocol() + " " + ssl.getSession().getCipherSuite());
 
         // 3. Authentification terminée
+        step("authentification");
         send(CH_CTRL, true, 4, new byte[]{8, 0}, false);
+        step("attente d'Android Auto");
         listener.onStatus("Accepte Android Auto sur le téléphone (bouton « Continuer »)…", false);
 
         // 4. Boucle de messages
@@ -119,6 +156,8 @@ final class AaLink implements Runnable {
 
     private void handle(Msg m) throws Exception {
         byte[] d = m.data;
+        if (!(m.ch == CH_VIDEO && m.type < 2))
+            step("reçu canal " + m.ch + " message 0x" + Integer.toHexString(m.type) + " [" + hex(d, 12) + "]");
         boolean control = m.ch == CH_CTRL || (m.flags & 4) != 0;
         if (control) {
             switch (m.type) {
@@ -345,6 +384,7 @@ final class AaLink implements Runnable {
                 hs = r.getHandshakeStatus();
                 if (hs != SSLEngineResult.HandshakeStatus.NEED_WRAP
                         && hs != SSLEngineResult.HandshakeStatus.NEED_TASK && flight.size() > 0) {
+                    log("TLS : envoi " + flight.size() + " octets");
                     send(CH_CTRL, true, 3, flight.toByteArray(), false);
                     flight.reset();
                 }
@@ -375,6 +415,7 @@ final class AaLink implements Runnable {
 
     private byte[] readHandshake() throws Exception {
         Msg m = read();
+        log("TLS : reçu type " + m.type + ", " + m.data.length + " octets");
         if (m.type != 3) throw new IllegalStateException("poignée de main TLS : message " + m.type);
         return m.data;
     }

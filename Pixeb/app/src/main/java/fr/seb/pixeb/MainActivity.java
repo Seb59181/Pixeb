@@ -34,7 +34,7 @@ public class MainActivity extends Activity {
     private static final int RED = Color.parseColor("#E82127");
     private static final int BLUE = Color.parseColor("#3E8BFF");
 
-    private TextView status, address, gps;
+    private TextView status, address, gps, logView;
     private Button toggle;
     private final Handler h = new Handler(Looper.getMainLooper());
 
@@ -123,6 +123,14 @@ public class MainActivity extends Activity {
         steps.setLineSpacing(0, 1.3f);
         col.addView(steps);
 
+        TextView logTitle = text("Journal Android Auto (pour le diagnostic)", 15, INK, true);
+        logTitle.setPadding(0, dp(24), 0, dp(6));
+        col.addView(logTitle);
+        logView = text("", 12, MUTE, false);
+        logView.setTypeface(Typeface.MONOSPACE);
+        logView.setTextIsSelectable(true);
+        col.addView(logView);
+
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(BG);
         sv.addView(col);
@@ -189,6 +197,7 @@ public class MainActivity extends Activity {
         if (!on) gps.setText("");
         else gps.setText((PixebService.aaConnected ? "✔ " : "") + PixebService.aaStatus
                 + (PixebService.clients > 0 ? "\nTesla connectée" : "\nTesla : page non ouverte"));
+        if (logView != null) logView.setText(AaLink.logText());
         gps.setTextColor(on && PixebService.aaConnected ? Color.parseColor("#2FBF71") : MUTE);
     }
 
