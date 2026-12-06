@@ -67,6 +67,8 @@ public class PixebService extends Service implements AaLink.Listener {
 
         AaLink.margin = getSharedPreferences("pixeb", MODE_PRIVATE).getInt("margin", 206);
         new Thread(this::serve, "pixeb-http").start();
+        PixebVpn.start(this);
+        new Thread(this::watchHotspot, "pixeb-hotspot").start();
         aa = new AaLink(this, this);
         new Thread(aa, "pixeb-aa").start();
         return START_STICKY;
@@ -84,10 +86,73 @@ public class PixebService extends Service implements AaLink.Listener {
                 .setContentIntent(pi)
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= 29)
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean mic = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            int type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+                    | (mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0);
+            try {
+                startForeground(1, n, type);
+            } catch (Exception e) {
+                // Démarré en arrière-plan : Android refuse le micro, on démarre sans.
+                AaLink.log("micro indisponible (démarrage en arrière-plan)");
+                startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+            }
+        } else if (Build.VERSION.SDK_INT >= 29) {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
-        else
+        } else {
             startForeground(1, n);
+        }
+    }
+
+    // ------------------------------------------------------- partage de connexion
+
+    /** Vrai si le partage de connexion Wi-Fi du téléphone est allumé. */
+    static boolean hotspotOn() {
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp()) continue;
+                String n = ni.getName().toLowerCase(Locale.ROOT);
+                if (!(n.startsWith("ap") || n.startsWith("swlan") || n.contains("softap") || n.startsWith("wlan1"))) continue;
+                for (InetAddress a : java.util.Collections.list(ni.getInetAddresses()))
+                    if (a instanceof java.net.Inet4Address) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    /** Tant que le partage de connexion est éteint, une notification propose de l'allumer. */
+    private void watchHotspot() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("pixeb_hotspot", "Partage de connexion",
+                NotificationManager.IMPORTANCE_HIGH));
+        boolean shown = false;
+        while (running) {
+            boolean on = hotspotOn();
+            if (!on && !shown) {
+                Intent tether = new Intent(Intent.ACTION_MAIN)
+                        .setClassName("com.android.settings", "com.android.settings.TetherSettings")
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (tether.resolveActivity(getPackageManager()) == null)
+                    tether = new Intent(android.provider.Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                PendingIntent pi = PendingIntent.getActivity(this, 2, tether, PendingIntent.FLAG_IMMUTABLE);
+                Notification n = new Notification.Builder(this, "pixeb_hotspot")
+                        .setContentTitle("Activer le partage de connexion")
+                        .setContentText("Appuie ici pour allumer le hotspot et connecter la Tesla")
+                        .setSmallIcon(android.R.drawable.stat_sys_warning)
+                        .setContentIntent(pi)
+                        .addAction(new Notification.Action.Builder(null, "Activer le hotspot", pi).build())
+                        .setAutoCancel(true)
+                        .build();
+                nm.notify(2, n);
+                shown = true;
+            } else if (on && shown) {
+                nm.cancel(2);
+                shown = false;
+            }
+            try { Thread.sleep(3000); } catch (InterruptedException e) { break; }
+        }
+        nm.cancel(2);
     }
 
     // ------------------------------------------------------- Android Auto
@@ -395,6 +460,7 @@ public class PixebService extends Service implements AaLink.Listener {
     @Override
     public void onDestroy() {
         running = false;
+        PixebVpn.stop(this);
         aaConnected = false;
         if (aa != null) aa.stop();
         for (Client c : wsClients) { c.open = false; try { c.sock.close(); } catch (Exception ignored) { } }

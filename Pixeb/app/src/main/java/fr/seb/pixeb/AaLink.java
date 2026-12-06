@@ -96,6 +96,7 @@ final class AaLink implements Runnable {
 
     void stop() {
         alive = false;
+        stopMic();
         close();
     }
 
@@ -262,7 +263,11 @@ final class AaLink implements Runnable {
             }
         } else if (m.ch == CH_MIC) {
             if (m.type == 0x8000) send(CH_MIC, false, 0x8003, new byte[]{8, 2, 0x10, 1, 0x18, 0}, true);
-            else if (m.type == 0x8005) send(CH_MIC, false, 0x8006, new byte[]{8, 0, 0x10, 0}, true);
+            else if (m.type == 0x8005) {
+                boolean open = field(d, 1) == 1;
+                send(CH_MIC, false, 0x8006, new byte[]{8, 0, 0x10, 0}, true);
+                if (open) startMic(); else stopMic();
+            }
         } else if (m.ch == CH_PLAYBACK) {
             // état de lecture envoyé par le téléphone : rien à répondre
         } else if (m.ch == CH_INPUT) {
@@ -308,6 +313,56 @@ final class AaLink implements Runnable {
         } catch (Exception e) {
             log("audio canal " + ch + " : " + e.getMessage());
         }
+    }
+
+    // ------------------------------------------------------------------ micro (Gemini, Assistant)
+
+    private volatile Thread micThread;
+
+    /** Enregistre le micro du téléphone (16 kHz mono) et l'envoie à Android Auto sur le canal micro. */
+    private synchronized void startMic() {
+        if (micThread != null) return;
+        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            log("micro : autorisation « Micro » non accordée à Pixeb");
+            return;
+        }
+        final Socket mine = sock;
+        Thread t = new Thread(() -> {
+            android.media.AudioRecord rec = null;
+            try {
+                int rate = 16000;
+                int min = android.media.AudioRecord.getMinBufferSize(rate,
+                        android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT);
+                rec = new android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                        rate, android.media.AudioFormat.CHANNEL_IN_MONO,
+                        android.media.AudioFormat.ENCODING_PCM_16BIT, Math.max(min * 2, 8192));
+                rec.startRecording();
+                log("micro ouvert");
+                byte[] buf = new byte[2048]; // 64 ms
+                while (alive && micThread == Thread.currentThread() && sock == mine) {
+                    int n = rec.read(buf, 0, buf.length);
+                    if (n <= 0) continue;
+                    byte[] p = new byte[8 + n];
+                    long ts = System.nanoTime() / 1000;
+                    for (int i = 0; i < 8; i++) p[i] = (byte) (ts >> (56 - 8 * i));
+                    System.arraycopy(buf, 0, p, 8, n);
+                    send(CH_MIC, false, 0x0000, p, true);
+                }
+            } catch (Exception e) {
+                log("micro : " + e.getClass().getSimpleName() + " " + e.getMessage());
+            } finally {
+                if (rec != null) try { rec.stop(); rec.release(); } catch (Exception ignored) { }
+                log("micro fermé");
+            }
+        }, "pixeb-mic");
+        micThread = t;
+        t.setDaemon(true);
+        t.start();
+    }
+
+    private synchronized void stopMic() {
+        micThread = null;
     }
 
     private void stopTrack(int ch) {
@@ -597,6 +652,7 @@ final class AaLink implements Runnable {
     }
 
     private void close() {
+        stopMic();
         for (Integer ch : new java.util.ArrayList<>(tracks.keySet())) stopTrack(ch);
         try { if (sock != null) sock.close(); } catch (Exception ignored) { }
         sock = null;

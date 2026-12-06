@@ -36,7 +36,9 @@ public class MainActivity extends Activity {
 
     private TextView status, address, gps, logView;
     private Button toggle;
-    private Button battBtn;
+    private LinearLayout perms;
+    private Button carBtn;
+    private static final String AA_PKG = "com.google.android.projection.gearhead";
     private final Handler h = new Handler(Looper.getMainLooper());
 
     @Override
@@ -110,24 +112,23 @@ public class MainActivity extends Activity {
         aaBtn.setOnClickListener(v -> openAndroidAuto());
         col.addView(aaBtn);
 
-        battBtn = new Button(this);
-        battBtn.setAllCaps(false);
-        battBtn.setTextColor(INK);
-        battBtn.setBackground(round(Color.parseColor("#22282E")));
-        LinearLayout.LayoutParams lp4 = new LinearLayout.LayoutParams(-1, dp(56));
-        lp4.topMargin = dp(12);
-        battBtn.setLayoutParams(lp4);
-        battBtn.setOnClickListener(v -> askBattery());
-        col.addView(battBtn);
-        updateBattery();
+        TextView permTitle = text("Autorisations", 18, INK, true);
+        permTitle.setPadding(0, dp(28), 0, dp(4));
+        col.addView(permTitle);
+        perms = new LinearLayout(this);
+        perms.setOrientation(LinearLayout.VERTICAL);
+        col.addView(perms);
+        carBtn = smallButton("", v -> chooseCar());
+        col.addView(carBtn);
+        updatePerms();
 
         TextView steps = text(
                 "Première fois : dans les réglages d'Android Auto, touche 10 fois « Version » pour activer le mode développeur.\n\n" +
                 "À chaque trajet :\n" +
                 "1. Android Auto → menu ⋮ → « Démarrer le serveur de l'unité principale » (à refaire après chaque redémarrage du téléphone).\n" +
-                "2. Active le partage de connexion Wi-Fi et connecte la Tesla dessus.\n" +
-                "3. Appuie sur « Démarrer » ci-dessus, puis sur « Continuer » si Android Auto le demande.\n" +
-                "4. Dans le navigateur de la Tesla, ouvre l'adresse affichée (mets-la en favori).\n\n" +
+                "2. Pixeb démarre tout seul à la connexion Bluetooth de la voiture choisie (sinon appuie sur « Démarrer »).\n" +
+                "3. Si la notification le demande, active le partage de connexion ; la Tesla s'y connecte.\n" +
+                "4. Dans le navigateur de la Tesla, ouvre l'adresse carxdrive affichée (mets-la en favori).\n\n" +
                 "Le son passe par le Bluetooth de la Tesla. Dans Waze, active « Volume Media ». " +
                 "Mets Pixeb et Android Auto en batterie « Sans restriction ».",
                 15, MUTE, false);
@@ -149,12 +150,38 @@ public class MainActivity extends Activity {
         setContentView(sv); Updater.attach(this, col);
 
         askPermissions();
+        handleAuto(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        handleAuto(i);
+    }
+
+    /** Ouverture automatique (Bluetooth de la voiture) : démarre Pixeb puis repasse en arrière-plan. */
+    private void handleAuto(Intent i) {
+        if (i == null || !i.getBooleanExtra("auto", false)) return;
+        i.removeExtra("auto");
+        start();
+        h.postDelayed(() -> moveTaskToBack(true), 1500);
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == 7 && res == RESULT_OK && PixebService.running) PixebVpn.start(this);
+        updatePerms();
     }
 
     private void askPermissions() {
         List<String> p = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             p.add(Manifest.permission.POST_NOTIFICATIONS);
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+            p.add(Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
+            p.add(Manifest.permission.BLUETOOTH_CONNECT);
         if (!p.isEmpty()) requestPermissions(p.toArray(new String[0]), 1);
     }
 
@@ -174,7 +201,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        updateBattery();
+        updatePerms();
         tick();
     }
 
@@ -194,11 +221,113 @@ public class MainActivity extends Activity {
         return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
     }
 
-    private void updateBattery() {
-        if (battBtn == null) return;
-        battBtn.setText(batteryFree()
-                ? "Batterie : Pixeb non restreint ✓"
-                : "Autoriser Pixeb à fonctionner sans restriction de batterie");
+    private boolean granted(String perm) {
+        return checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void askOrOpen(String perm) {
+        if (!granted(perm)) requestPermissions(new String[]{perm}, 2);
+    }
+
+    private void openAppSettings(String pkg) {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + pkg)));
+        } catch (Exception ignored) { }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int req, String[] p, int[] r) {
+        super.onRequestPermissionsResult(req, p, r);
+        // Refus définitif : Android n'affiche plus la demande, on ouvre la fiche de l'appli.
+        if (req == 2 && p.length > 0 && r.length > 0 && r[0] != PackageManager.PERMISSION_GRANTED
+                && !shouldShowRequestPermissionRationale(p[0])) openAppSettings(getPackageName());
+        updatePerms();
+    }
+
+    private Button smallButton(String label, android.view.View.OnClickListener l) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextColor(INK);
+        b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        b.setPadding(dp(16), 0, dp(16), 0);
+        b.setBackground(round(Color.parseColor("#22282E")));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(52));
+        lp.topMargin = dp(8);
+        b.setLayoutParams(lp);
+        b.setOnClickListener(l);
+        return b;
+    }
+
+    private void permRow(boolean ok, String label, android.view.View.OnClickListener l) {
+        Button b = smallButton((ok ? "✅  " : "⚠️  ") + label + (ok ? "" : "  — appuyer pour autoriser"), l);
+        perms.addView(b);
+    }
+
+    /** Liste des autorisations, comme dans TaaDa. */
+    private void updatePerms() {
+        if (perms == null) return;
+        perms.removeAllViews();
+        permRow(granted(Manifest.permission.RECORD_AUDIO), "Microphone (Gemini, Assistant)",
+                v -> askOrOpen(Manifest.permission.RECORD_AUDIO));
+        permRow(Settings.canDrawOverlays(this), "Affichage par-dessus les apps",
+                v -> { try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName())));
+                } catch (Exception e) { openAppSettings(getPackageName()); } });
+        permRow(PixebVpn.allowed(this), "Service VPN (adresse fixe pour la Tesla)", v -> {
+            Intent i = android.net.VpnService.prepare(this);
+            if (i != null) startActivityForResult(i, 7);
+            else if (PixebService.running) PixebVpn.start(this);
+        });
+        permRow(Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS), "Notifications",
+                v -> askOrOpen(Manifest.permission.POST_NOTIFICATIONS));
+        perms.addView(smallButton("🔔  Notifications d'Android Auto — vérifier", v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, AA_PKG));
+            } catch (Exception e) { openAppSettings(AA_PKG); }
+        }));
+        permRow(batteryFree(), "Optimisation batterie désactivée", v -> askBattery());
+        permRow(Build.VERSION.SDK_INT < 31 || granted(Manifest.permission.BLUETOOTH_CONNECT), "Connexion Bluetooth",
+                v -> askOrOpen(Manifest.permission.BLUETOOTH_CONNECT));
+        if (carBtn != null) {
+            String name = getSharedPreferences("pixeb", MODE_PRIVATE).getString("car_name", "");
+            carBtn.setText(name.isEmpty()
+                    ? "🚗  Lancement automatique : choisir la voiture (Bluetooth)"
+                    : "🚗  Lancement auto avec « " + name + " » — changer");
+        }
+    }
+
+    /** Choix de la voiture parmi les appareils Bluetooth associés. */
+    private void chooseCar() {
+        if (Build.VERSION.SDK_INT >= 31 && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+            askOrOpen(Manifest.permission.BLUETOOTH_CONNECT);
+            return;
+        }
+        List<String> names = new ArrayList<>(), macs = new ArrayList<>();
+        try {
+            android.bluetooth.BluetoothManager bm = getSystemService(android.bluetooth.BluetoothManager.class);
+            for (android.bluetooth.BluetoothDevice d : bm.getAdapter().getBondedDevices()) {
+                String n = d.getName();
+                names.add(n == null ? d.getAddress() : n);
+                macs.add(d.getAddress());
+            }
+        } catch (Exception e) {
+            AaLink.log("Bluetooth : " + e.getMessage());
+        }
+        names.add("Aucune (désactiver le lancement automatique)");
+        macs.add("");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Voiture qui lance Pixeb")
+                .setItems(names.toArray(new String[0]), (dlg, w) -> {
+                    getSharedPreferences("pixeb", MODE_PRIVATE).edit()
+                            .putString("car_mac", macs.get(w))
+                            .putString("car_name", macs.get(w).isEmpty() ? "" : names.get(w))
+                            .apply();
+                    updatePerms();
+                })
+                .show();
     }
 
     private void askBattery() {
@@ -227,9 +356,13 @@ public class MainActivity extends Activity {
         toggle.setBackground(round(on ? RED : BLUE));
 
         List<String> ips = localIps();
-        if (ips.isEmpty()) address.setText("Aucun réseau Wi-Fi / partage");
+        if (ips.isEmpty() && !PixebVpn.up) address.setText("Aucun réseau Wi-Fi / partage");
         else {
             StringBuilder sb = new StringBuilder();
+            if (PixebVpn.up) {
+                sb.append("http://").append(PixebVpn.NAME).append(':').append(PixebService.PORT)
+                  .append("\nou http://").append(PixebVpn.VIP).append(':').append(PixebService.PORT);
+            }
             for (String ip : ips) {
                 if (sb.length() > 0) sb.append('\n');
                 sb.append("http://").append(ip).append(':').append(PixebService.PORT);
